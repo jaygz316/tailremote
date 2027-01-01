@@ -320,7 +320,7 @@ static void host_handle_request(tr_host_t *host, tailhttp_conn_t *conn,
 
     uint64_t direct_auth_gen = 0;
     bool local_status = local && host->cfg.direct_mode && strcmp(req->method, "GET") == 0 &&
-                        strcmp(req->path, "/api/status") == 0;
+                        (strcmp(req->path, "/api/status") == 0 || strcmp(req->path, "/api/metrics") == 0);
     if (is_direct_req && !tr_direct_authorize(host, conn, req, local_status, &direct_auth_gen)) return;
 
     if (strcmp(req->method, "POST") == 0 && strcmp(req->path, "/api/unlock") == 0) {
@@ -336,6 +336,11 @@ static void host_handle_request(tr_host_t *host, tailhttp_conn_t *conn,
 
     if (strcmp(req->method, "GET") == 0 && strcmp(req->path, "/api/status") == 0) {
         tr_host_handle_status(host, conn, req, is_direct_req);
+        return;
+    }
+
+    if (strcmp(req->method, "GET") == 0 && strcmp(req->path, "/api/metrics") == 0) {
+        tr_host_handle_metrics(host, conn);
         return;
     }
 

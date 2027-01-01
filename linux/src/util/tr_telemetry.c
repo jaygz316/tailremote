@@ -61,6 +61,7 @@ static struct {
 
 static char g_crash_path[PATH_MAX];
 static int g_crash_sig_ready = 0;
+static _Atomic uint64_t g_portal_timeouts = 0;
 
 static void format_utc_iso_ms(char out[32]) {
     struct timespec ts = {0};
@@ -158,6 +159,11 @@ static void scrub_secrets(const char *in, char *out, size_t cap) {
             size_t klen = strlen(k_kv_keys[k]);
             bool at_word_start = (p == in) || !(isalnum((unsigned char)*(p - 1)) || *(p - 1) == '_');
             if (at_word_start && match_ci_prefix(p, k_kv_keys[k])) {
+                /* Preserve harmless systemd logind D-Bus object paths. */
+                if (strcmp(k_kv_keys[k], "session=") == 0 &&
+                    strncmp(p + klen, "/org/freedesktop/login1/", 24) == 0) {
+                    continue;
+                }
                 for (size_t i = 0; i < klen && w + 1 < cap; ++i) out[w++] = p[i];
                 const char *red = "[REDACTED]";
                 for (size_t i = 0; red[i] && w + 1 < cap; ++i) out[w++] = red[i];
@@ -777,6 +783,36 @@ void tr_telemetry_init(const char *mode, const char *version) {
             enqueue_record(&start_rec);
         }
     }
+}
+
+void tr_telemetry_inc_portal_timeout(void) {
+    atomic_fetch_add_explicit(&g_portal_timeouts, 1u, memory_order_relaxed);
+}
+
+uint64_t tr_telemetry_portal_timeouts(void) {
+    return atomic_load_explicit(&g_portal_timeouts, memory_order_relaxed);
+}
+
+void tr_telemetry_emit_usage_metric(const tr_usage_metric_t *m) {
+    if (!m || !g_tel.initialized || !g_tel.vlogs_active) return;
+    tr_telemetry_record_t rec;
+    memset(&rec, 0, sizeof(rec));
+    snprintf(rec.level, sizeof(rec.level), "INFO");
+    snprintf(rec.tag, sizeof(rec.tag), "tailremote.UsageMetric");
+    snprintf(rec.msg, sizeof(rec.msg),
+             "event=%s codec=%s encoder=%s capture=%s direct=%s res=%ux%u fps=%d "
+             "duration_ms=%llu frames=%llu avg_encode_ms=%.2f target_bps=%u",
+             (m->event && m->event[0]) ? m->event : "session_heartbeat",
+             (m->codec && m->codec[0]) ? m->codec : "unknown",
+             (m->encoder && m->encoder[0]) ? m->encoder : "unknown",
+             (m->capture && m->capture[0]) ? m->capture : "shm",
+             m->direct ? "true" : "false",
+             m->width, m->height, m->fps,
+             (unsigned long long)m->duration_ms,
+             (unsigned long long)m->frames_encoded,
+             m->avg_encode_ms,
+             m->target_bitrate_bps);
+    enqueue_record(&rec);
 }
 
 void tr_telemetry_shutdown(void) {

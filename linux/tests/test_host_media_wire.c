@@ -1,6 +1,7 @@
 #include "host/tr_host_internal.h"
 #include "input/tr_input_wire.h"
 #include "transfer_pacer.h"
+#include "util/tr_telemetry.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -18,6 +19,7 @@
 void tr_transfer_monitor_clipboard(tr_transfer_t *t, tr_clipboard_event_cb cb, void *ctx) {
     (void)t; (void)cb; (void)ctx;
 }
+void tr_telemetry_emit_usage_metric(const tr_usage_metric_t *m) { (void)m; }
 
 struct tr_capture {
     tr_frame_cb on_frame;

@@ -290,10 +290,12 @@ static void print_local_diagnostics(void) {
 
     tr_encoder_probe_t enc;
     tr_encoder_probe(&enc);
-    const char *codecs = "none";
-    if (enc.hevc && enc.h264) codecs = "H265,H264";
-    else if (enc.hevc) codecs = "H265";
-    else if (enc.h264) codecs = "H264";
+    char codecs[32] = {0};
+    size_t clen = 0;
+    if (enc.av1) clen += (size_t)snprintf(codecs + clen, sizeof(codecs) - clen, "%sAV1", clen ? "," : "");
+    if (enc.hevc) clen += (size_t)snprintf(codecs + clen, sizeof(codecs) - clen, "%sH265", clen ? "," : "");
+    if (enc.h264) clen += (size_t)snprintf(codecs + clen, sizeof(codecs) - clen, "%sH264", clen ? "," : "");
+    if (!codecs[0]) snprintf(codecs, sizeof(codecs), "none");
 
     const char *gbm_state = probe_gbm_available() ? "yes" : "no";
     if (enc.vendor[0]) {

@@ -1,5 +1,6 @@
 #include "host/tr_host_internal.h"
 #include "tr_settings.h"
+#include "util/tr_telemetry.h"
 #include "wol/tr_wol.h"
 
 #undef NDEBUG
@@ -36,6 +37,7 @@ bool tr_omarchy_read_theme(tr_omarchy_theme_t *out) { if (out) memset(out, 0, si
 int tr_omarchy_notify(const char *t, const char *b) { (void)t; (void)b; return 0; }
 tr_transfer_t *tr_transfer_create(void) { return NULL; }
 void tr_transfer_destroy(tr_transfer_t *t) { (void)t; }
+void tr_telemetry_emit_usage_metric(const tr_usage_metric_t *m) { (void)m; }
 
 bool tr_capture_is_active(const tr_capture_t *cap) { (void)cap; return false; }
 int tr_capture_list_displays(tr_display_t *out, int max_out) { (void)out; (void)max_out; return 0; }

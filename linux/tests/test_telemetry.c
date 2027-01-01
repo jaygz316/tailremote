@@ -107,6 +107,15 @@ static void test_parse_and_scrub(void) {
     CHECK(strstr(rec.msg, "cookie=[REDACTED]") != NULL);
     CHECK(strstr(rec.msg, "Auth Token: [REDACTED]") != NULL);
     CHECK(strstr(rec.msg, "https://[REDACTED]@logs.example.com/1") != NULL);
+
+    CHECK(tr_telemetry_parse_line(
+        "[logind] Watching LockedHint session=/org/freedesktop/login1/session/_37\n", &rec));
+    CHECK(strstr(rec.msg, "session=/org/freedesktop/login1/session/_37") != NULL);
+    CHECK(strstr(rec.msg, "[REDACTED]") == NULL);
+
+    uint64_t before = tr_telemetry_portal_timeouts();
+    tr_telemetry_inc_portal_timeout();
+    CHECK(tr_telemetry_portal_timeouts() == before + 1u);
 }
 
 static void test_json_formatting(void) {

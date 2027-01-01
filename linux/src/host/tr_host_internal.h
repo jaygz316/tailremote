@@ -92,6 +92,7 @@ typedef struct tr_session {
     atomic_bool startup_failed;
     atomic_bool force_idr;
     atomic_bool connected;
+    atomic_bool ever_connected;
     atomic_bool pacer_active;
     atomic_bool tearing_down;
     atomic_bool capture_dmabuf;
@@ -101,6 +102,7 @@ typedef struct tr_session {
     atomic_uint_fast64_t frames_encoded;
     atomic_uint_fast64_t disconnected_ms;
     uint64_t created_ms;
+    uint64_t last_metric_ms;
     double total_encode_sec;
     uint32_t frame_width;
     uint32_t frame_height;
@@ -224,6 +226,7 @@ void tr_host_write_display_json(tr_jb_t *jb, const tr_display_t *d, bool hdr, tr
 void tr_host_request_update_refresh(tr_host_t *host);
 void tr_host_handle_status(tr_host_t *host, tailhttp_conn_t *conn,
                            const tailhttp_req_t *req, bool is_direct_req);
+void tr_host_handle_metrics(tr_host_t *host, tailhttp_conn_t *conn);
 void tr_host_handle_update_install(tr_host_t *host, tailhttp_conn_t *conn);
 void tr_host_handle_index_html(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp_req_t *req,
                                bool is_direct_req, bool inline_status, const char *extra_headers);

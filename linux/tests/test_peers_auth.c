@@ -59,6 +59,12 @@ bool tr_capture_display_hdr(const tr_display_t *display) { (void)display; return
 bool tr_stylus_uinput_available(void) { return false; }
 bool tr_encoder_supports_hdr10(void) { return false; }
 bool tr_encoder_supports_hevc(void) { return false; }
+bool tr_encoder_supports_av1(void) { return false; }
+bool tr_kde_window_pull_available(void) { return false; }
+void tr_host_handle_metrics(tr_host_t *host, tailhttp_conn_t *conn) {
+    (void)host;
+    tailhttp_send_bytes(conn, 200, "text/plain; version=0.0.4; charset=utf-8", "", 0, NULL);
+}
 bool tr_capture_supports_virtual_display(void) { return false; }
 tr_portal_vdisp_caps_t tr_portal_detect_vdisp_caps(void) {
     tr_portal_vdisp_caps_t c = {0};

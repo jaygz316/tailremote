@@ -2,6 +2,7 @@
 #include "input/tr_input_wire.h"
 #include "input/tr_stylus_uinput.h"
 #include "transfer_pacer.h"
+#include "util/tr_telemetry.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -24,6 +25,7 @@
 void tr_transfer_monitor_clipboard(tr_transfer_t *t, tr_clipboard_event_cb cb, void *ctx) {
     (void)t; (void)cb; (void)ctx;
 }
+void tr_telemetry_emit_usage_metric(const tr_usage_metric_t *m) { (void)m; }
 
 static tr_display_t g_mock_displays[4];
 static int g_mock_display_count = 0;

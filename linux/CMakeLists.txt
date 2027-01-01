@@ -160,6 +160,7 @@ set(TR_LINUX_SOURCES
   src/host/tr_host_http.c
   src/host/tr_tailscale_proxy_peer.c
   src/host/tr_host_status.c
+  src/host/tr_host_metrics.c
   src/host/tr_host_display.c
   src/host/tr_host_peers.c
   src/host/focus/tr_host_focus.c
@@ -179,6 +180,7 @@ set(TR_LINUX_SOURCES
   src/capture/portal/tr_portal_clipboard.c
   src/capture/portal/tr_portal_clipboard_io.c
   src/capture/portal/tr_portal_gnome.c
+  src/capture/portal/tr_portal_kde.c
   src/capture/portal/tr_portal_stream_parse.c
   src/capture/portal/tr_portal_streams.c
   src/capture/tr_portal_virtual.c
@@ -195,6 +197,7 @@ set(TR_LINUX_SOURCES
   src/capture/cursor/tr_cursor_theme.c
   src/encoder/tr_encoder_nvenc.c
   src/encoder/tr_encoder_nvenc_probe.c
+  src/encoder/tr_nvenc_dmabuf.c
   src/encoder/tr_nvenc_scale.c
   src/encoder/tr_encoder_vaapi.c
   src/encoder/tr_vaapi_device.c
@@ -255,6 +258,10 @@ target_include_directories(tailremote_core PUBLIC
 )
 if(NOT DEFINED TAILREMOTE_VERSION)
   set(TAILREMOTE_VERSION "2.0.0")
+endif()
+set(TAILREMOTE_UPDATE_URL "" CACHE STRING "Optional override for TR_UPDATE_DEFAULT_URL")
+if(TAILREMOTE_UPDATE_URL)
+  target_compile_definitions(tailremote_core PUBLIC TR_UPDATE_DEFAULT_URL="${TAILREMOTE_UPDATE_URL}")
 endif()
 target_compile_definitions(tailremote_core PUBLIC
   TAILREMOTE_VERSION="${TAILREMOTE_VERSION}"
@@ -524,6 +531,7 @@ if(BUILD_TESTING)
     src/capture/portal/tr_portal_clipboard.c
     src/capture/portal/tr_portal_clipboard_io.c
     src/capture/portal/tr_portal_gnome.c
+    src/capture/portal/tr_portal_kde.c
     src/capture/portal/tr_portal_stream_parse.c
     src/capture/portal/tr_portal_streams.c
     src/capture/tr_portal_virtual.c
@@ -819,4 +827,26 @@ if(BUILD_TESTING)
     $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>)
   target_link_libraries(test_telemetry PRIVATE dl pthread)
   add_test(NAME test_telemetry COMMAND test_telemetry)
+
+  add_executable(test_nvenc_hw
+    tests/hardware/test_nvenc_hw.c
+    src/encoder/tr_encoder_nvenc.c
+    src/encoder/tr_encoder_nvenc_probe.c
+    src/encoder/tr_nvenc_dmabuf.c
+    src/encoder/tr_nvenc_scale.c
+  )
+  target_include_directories(test_nvenc_hw PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../tailrtc/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../tailrtc/src"
+  )
+  target_compile_definitions(test_nvenc_hw PRIVATE _GNU_SOURCE)
+  target_compile_options(test_nvenc_hw PRIVATE
+    -Wall -Wextra -Werror
+    $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>
+  )
+  target_link_libraries(test_nvenc_hw PRIVATE tailrtc dl pthread m)
+  add_test(NAME test_nvenc_hw COMMAND test_nvenc_hw)
+  set_tests_properties(test_nvenc_hw PROPERTIES SKIP_RETURN_CODE 77)
 endif()

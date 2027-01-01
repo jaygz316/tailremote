@@ -1,6 +1,7 @@
 #include "tr_host_internal.h"
 #include "tr_serve_error_log.h"
 #include "tr_settings.h"
+#include "util/tr_telemetry.h"
 #include "wol/tr_wol.h"
 
 #include <dirent.h>
@@ -202,7 +203,31 @@ void tr_host_reap_and_unlock(tr_host_t *host) {
         }
         pthread_mutex_unlock(&s->media_mu);
         bool revoked = s->direct && !tr_direct_valid_locked(host, s->owner, s->peer_ip);
-        if (!revoked && atomic_load(&s->connected) && !atomic_load(&s->startup_failed)) continue;
+        if (!revoked && atomic_load(&s->connected) && !atomic_load(&s->startup_failed)) {
+            if (now >= s->last_metric_ms && (now - s->last_metric_ms) >= 300000ULL) {
+                s->last_metric_ms = now;
+                uint64_t frames = atomic_load(&s->frames_encoded);
+                pthread_mutex_lock(&s->media_mu);
+                tr_usage_metric_t um = {
+                    .event = "session_heartbeat",
+                    .codec = s->codec == TR_CODEC_AV1 ? "AV1" :
+                             (s->codec == TR_CODEC_HEVC ? "H265" : "H264"),
+                    .encoder = s->backend[0] ? s->backend : "unknown",
+                    .capture = atomic_load(&s->capture_dmabuf) ? "dmabuf" : "shm",
+                    .direct = s->direct,
+                    .width = s->frame_width,
+                    .height = s->frame_height,
+                    .fps = s->fps,
+                    .duration_ms = (s->created_ms > 0 && now >= s->created_ms) ? (now - s->created_ms) : 0,
+                    .frames_encoded = frames,
+                    .avg_encode_ms = frames > 0 ? (s->total_encode_sec * 1000.0) / (double)frames : 0.0,
+                    .target_bitrate_bps = s->target_bitrate_bps,
+                };
+                pthread_mutex_unlock(&s->media_mu);
+                tr_telemetry_emit_usage_metric(&um);
+            }
+            continue;
+        }
         uint64_t disc = atomic_load(&s->disconnected_ms);
         bool expired = false;
         if (disc > 0) {

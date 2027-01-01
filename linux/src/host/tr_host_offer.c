@@ -354,6 +354,7 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
     atomic_init(&s->startup_failed, false);
     atomic_init(&s->force_idr, true);
     atomic_init(&s->connected, false);
+    atomic_init(&s->ever_connected, false);
     atomic_init(&s->pacer_active, false);
     atomic_init(&s->tearing_down, false);
     atomic_init(&s->codec_mismatch, false);
@@ -376,7 +377,9 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
 
     const char *want_codec = codec_req[0] && strcasecmp(codec_req, "auto") ? codec_req :
         (want_hdr ? "H265" : (pref_codec[0] ? pref_codec : "H264"));
-    if ((strcasecmp(want_codec, "H265") == 0 || strcasecmp(want_codec, "HEVC") == 0) &&
+    if (strcasecmp(want_codec, "AV1") == 0 && !want_hdr && tr_encoder_supports_av1()) {
+        tailrtc_set_preferred_codec(s->rtc, "AV1");
+    } else if ((strcasecmp(want_codec, "H265") == 0 || strcasecmp(want_codec, "HEVC") == 0) &&
         tr_encoder_supports_hevc()) {
         tailrtc_set_preferred_codec(s->rtc, "H265");
     } else {
@@ -402,11 +405,21 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
 
     tailrtc_stats_t rstats;
     tailrtc_get_stats(s->rtc, &rstats);
-    s->codec = (rstats.negotiated_codec == TAILRTC_CODEC_H265) ? TR_CODEC_HEVC : TR_CODEC_H264;
+    if (rstats.negotiated_codec == TAILRTC_CODEC_AV1) {
+        s->codec = TR_CODEC_AV1;
+    } else if (rstats.negotiated_codec == TAILRTC_CODEC_H265) {
+        s->codec = TR_CODEC_HEVC;
+    } else {
+        s->codec = TR_CODEC_H264;
+    }
     s->hdr_requested = want_hdr && s->codec == TR_CODEC_HEVC && rstats.negotiated_h265_profile_id == 2;
-    s->capture_limits = (s->codec == TR_CODEC_HEVC)
-        ? tr_capture_fit_resolve_hevc(rstats.negotiated_fmtp, hevc_level)
-        : tr_capture_fit_resolve_h264(rstats.negotiated_profile_level_id);
+    if (s->codec == TR_CODEC_AV1) {
+        s->capture_limits = (tr_capture_limits_t){1, 8912896, 534773760, 8192u};
+    } else if (s->codec == TR_CODEC_HEVC) {
+        s->capture_limits = tr_capture_fit_resolve_hevc(rstats.negotiated_fmtp, hevc_level);
+    } else {
+        s->capture_limits = tr_capture_fit_resolve_h264(rstats.negotiated_profile_level_id);
+    }
     s->max_capture_width = max_capture_w;
     s->max_capture_height = max_capture_h;
 
@@ -449,6 +462,7 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
         for (int i = 0; i < TR_MAX_SESSIONS; ++i) {
             if (!host->sessions[i]) {
                 s->created_ms = tr_host_now_ms();
+                s->last_metric_ms = s->created_ms;
                 if (pthread_create(&s->startup_thread, NULL, tr_host_start_media, s) != 0) {
                     startup_error = true;
                     snprintf(host->last_session_error, sizeof(host->last_session_error),

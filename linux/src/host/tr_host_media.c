@@ -1,6 +1,7 @@
 #include "tr_host_internal.h"
 #include "transfer_pacer.h"
 #include "capture/tr_cursor_hash.h"
+#include "util/tr_telemetry.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -24,7 +25,8 @@ static void on_encoded_packet(const tr_encoded_pkt_t *pkt, void *userdata) {
 
     tailrtc_video_frame_t vf;
     memset(&vf, 0, sizeof(vf));
-    vf.codec = (s->codec == TR_CODEC_HEVC) ? TAILRTC_CODEC_H265 : TAILRTC_CODEC_H264;
+    vf.codec = (s->codec == TR_CODEC_AV1) ? TAILRTC_CODEC_AV1 :
+               ((s->codec == TR_CODEC_HEVC) ? TAILRTC_CODEC_H265 : TAILRTC_CODEC_H264);
     vf.data = pkt->data;
     vf.len = pkt->size;
     vf.is_avcc = 0; /* Annex-B bitstream from tr_encoder */
@@ -209,6 +211,7 @@ static void on_rtc_connected(void *userdata) {
     clock_gettime(CLOCK_MONOTONIC, &ts);
     tailrtc_set_media_clock(s->rtc, (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec);
     atomic_store(&s->connected, true);
+    atomic_store(&s->ever_connected, true);
     tr_transfer_monitor_clipboard(s->host->transfer, clipboard_event, s->host);
     atomic_store(&s->disconnected_ms, 0);
     atomic_store(&s->force_idr, true);
@@ -381,6 +384,15 @@ void tr_host_start_audio(tr_session_t *s) {
 
 void tr_host_teardown_session_resources(tr_session_t *s) {
     if (!s) return;
+    uint64_t frames = atomic_load(&s->frames_encoded);
+    bool had_session = atomic_load(&s->ever_connected) || frames > 0;
+    uint64_t now_ms = tr_host_now_ms();
+    uint64_t dur_ms = (s->created_ms > 0 && now_ms >= s->created_ms) ? (now_ms - s->created_ms) : 0;
+    tr_codec_t end_codec = s->codec;
+    bool end_direct = s->direct;
+    bool end_dmabuf = atomic_load(&s->capture_dmabuf);
+    int end_fps = s->fps;
+
     atomic_store(&s->tearing_down, true);
     atomic_store(&s->connected, false);
     tr_host_focus_stop(s);
@@ -426,7 +438,31 @@ void tr_host_teardown_session_resources(tr_session_t *s) {
         tr_encoder_destroy(s->enc);
         s->enc = NULL;
     }
+    char end_backend[sizeof(s->backend)];
+    memcpy(end_backend, s->backend, sizeof(end_backend));
+    uint32_t end_w = s->frame_width;
+    uint32_t end_h = s->frame_height;
+    uint32_t end_bps = s->target_bitrate_bps;
+    double end_enc_sec = s->total_encode_sec;
     pthread_mutex_unlock(&s->media_mu);
+    if (had_session) {
+        tr_usage_metric_t um = {
+            .event = "session_end",
+            .codec = end_codec == TR_CODEC_AV1 ? "AV1" :
+                     (end_codec == TR_CODEC_HEVC ? "H265" : "H264"),
+            .encoder = end_backend[0] ? end_backend : "unknown",
+            .capture = end_dmabuf ? "dmabuf" : "shm",
+            .direct = end_direct,
+            .width = end_w,
+            .height = end_h,
+            .fps = end_fps,
+            .duration_ms = dur_ms,
+            .frames_encoded = frames,
+            .avg_encode_ms = frames > 0 ? (end_enc_sec * 1000.0) / (double)frames : 0.0,
+            .target_bitrate_bps = end_bps,
+        };
+        tr_telemetry_emit_usage_metric(&um);
+    }
     pthread_cond_destroy(&s->capture_idle);
     pthread_mutex_destroy(&s->capture_mu);
     pthread_mutex_destroy(&s->media_mu);

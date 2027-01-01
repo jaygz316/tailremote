@@ -1,5 +1,6 @@
 #include "tr_host_internal.h"
 #include "capture/drm/tr_capture_hdr_display.h"
+#include "capture/portal/tr_portal_kde.h"
 #include "capture/tr_portal_session.h"
 #include "tr_settings.h"
 #include "panel/tr_panel_state.h"
@@ -43,6 +44,7 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
             tr_capture_display_hdr(&displays[i]) && tr_encoder_supports_hdr10();
 
     bool local = tr_host_is_local_request(host, req, is_direct_req);
+    bool av1 = tr_encoder_supports_av1();
     bool hevc = tr_encoder_supports_hevc();
     bool cap_vdisp = tr_capture_supports_virtual_display();
     bool cap_modes = cap_vdisp;
@@ -74,6 +76,7 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
     tr_jb_kv_bool(&jb, "stylus", tr_stylus_uinput_available());
 
     tr_jb_kv_arr_begin(&jb, "codecs");
+    if (av1) tr_jb_str(&jb, "AV1");
     if (hevc) tr_jb_str(&jb, "H265");
     tr_jb_str(&jb, "H264");
     tr_jb_arr_end(&jb);
@@ -101,6 +104,7 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
     tr_jb_kv_bool(&jb, "displayModes", cap_modes);
     tr_jb_kv_bool(&jb, "virtualDisplays", cap_vdisp);
     tr_jb_kv_bool(&jb, "virtualDisplayDriverInstalled", cap_vdisp);
+    tr_jb_kv_bool(&jb, "windowPull", tr_kde_window_pull_available());
 
     tr_jb_kv_arr_begin(&jb, "sessions");
     for (int i = 0; i < TR_MAX_SESSIONS; ++i) {
@@ -130,7 +134,9 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
             break;
         }
         if (rstats.negotiated_video_pt) {
-            tr_jb_kv_str(&jb, "codec", rstats.negotiated_codec == TAILRTC_CODEC_H265 ? "H265" : "H264");
+            const char *cname = rstats.negotiated_codec == TAILRTC_CODEC_AV1 ? "AV1" :
+                                (rstats.negotiated_codec == TAILRTC_CODEC_H265 ? "H265" : "H264");
+            tr_jb_kv_str(&jb, "codec", cname);
             if (rstats.negotiated_fmtp[0]) tr_jb_kv_str(&jb, "codecParameters", rstats.negotiated_fmtp);
         }
         if (target) tr_jb_kv_uint(&jb, "targetBitrateBps", target);

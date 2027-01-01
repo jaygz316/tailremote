@@ -1,5 +1,6 @@
 #include "tr_host_internal.h"
 #include "capture/drm/tr_capture_hdr_display.h"
+#include "capture/portal/tr_portal_kde.h"
 #include "capture/tr_portal_session.h"
 
 #include <stdio.h>
@@ -677,6 +678,23 @@ void tr_host_handle_displays(tr_host_t *host, tailhttp_conn_t *conn, const tailh
         const char *slash = strchr(rest, '/');
         if (slash && strcmp(slash, "/modes") == 0 && strcmp(req->method, "GET") == 0) {
             tailhttp_send_json(conn, 200, "[]", 2, NULL);
+            return;
+        }
+        if (slash && strcmp(slash, "/pull-windows") == 0 && strcmp(req->method, "POST") == 0) {
+            char disp_id[64] = {0};
+            size_t id_len = (size_t)(slash - rest);
+            if (id_len >= sizeof(disp_id)) id_len = sizeof(disp_id) - 1;
+            memcpy(disp_id, rest, id_len);
+            disp_id[id_len] = '\0';
+            tr_jv_t *body = tr_json_parse(req->body ? req->body : "", req->body_len);
+            const char *mode = tr_jv_str(tr_jv_get(body, "mode"), "active");
+            bool ok = tr_kde_pull_windows_to_display(disp_id, mode);
+            tr_json_free(body);
+            if (!ok) {
+                tailhttp_send_error(conn, 422, "Window pull is unavailable on this desktop.", NULL, false);
+                return;
+            }
+            tailhttp_send_json(conn, 200, "{\"ok\":true}", 11, NULL);
             return;
         }
         if (slash && strcmp(slash, "/mode") == 0 && strcmp(req->method, "POST") == 0) {

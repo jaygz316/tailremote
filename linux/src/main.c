@@ -10,6 +10,7 @@
 #include "tr_tailscale.h"
 #include "util/tr_diag.h"
 #include "util/tr_hypr.h"
+#include "util/tr_telemetry.h"
 
 #include <arpa/inet.h>
 #include <dlfcn.h>
@@ -589,14 +590,18 @@ static int cmd_up(int argc, char **argv) {
     sigaction(SIGINT, &sa, NULL);
     sigaction(SIGTERM, &sa, NULL);
 
+    tr_telemetry_init("up", TAILREMOTE_VERSION);
+
     tr_host_t *host = tr_host_create(&cfg);
     if (!host) {
         fprintf(stderr, "Failed to initialize TailRemote host\n");
+        tr_telemetry_shutdown();
         return 1;
     }
     if (tr_host_start(host) != 0) {
         fprintf(stderr, "Failed to start HTTP server on port %u\n", (unsigned)cfg.port);
         tr_host_destroy(host);
+        tr_telemetry_shutdown();
         return 1;
     }
 
@@ -618,6 +623,7 @@ static int cmd_up(int argc, char **argv) {
 
     printf("\nShutting down TailRemote...\n");
     tr_host_destroy(host);
+    tr_telemetry_shutdown();
     return 0;
 }
 
@@ -690,7 +696,10 @@ static int cmd_panel(int argc, char **argv) {
     if (cfg.render_preview_path && cfg.render_preview_path[0]) {
         return tr_panel_render_preview(&cfg);
     }
-    return tr_panel_run(&cfg);
+    tr_telemetry_init("panel", TAILREMOTE_VERSION);
+    int panel_rc = tr_panel_run(&cfg);
+    tr_telemetry_shutdown();
+    return panel_rc;
 }
 
 int main(int argc, char **argv) {

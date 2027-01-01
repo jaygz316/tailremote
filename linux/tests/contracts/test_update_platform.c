@@ -85,16 +85,115 @@ static void test_platform_key_roots(void) {
     (void)rmdir(p);
     snprintf(p, sizeof(p), "%s/var/lib/dpkg", root);
     (void)rmdir(p);
+
+    /* RPM databases: var/lib/rpm/rpmdb.sqlite, var/lib/rpm/Packages, usr/lib/sysimage/rpm/rpmdb.sqlite */
+    mkdir_p_two(root, "rpm");
+    char rpm_sqlite[512], rpm_packages[512];
+    snprintf(rpm_sqlite, sizeof(rpm_sqlite), "%s/var/lib/rpm/rpmdb.sqlite", root);
+    snprintf(rpm_packages, sizeof(rpm_packages), "%s/var/lib/rpm/Packages", root);
+    write_file_mode(rpm_sqlite, "sqlite", 0644);
+    const char *rpm_key = tr_update_platform_key_at(root);
+#if defined(__aarch64__) || defined(__arm64__)
+    PCHECK(rpm_key && strcmp(rpm_key, "linux-rpm-aarch64") == 0);
+#elif defined(__x86_64__) || defined(__amd64__)
+    PCHECK(rpm_key && strcmp(rpm_key, "linux-rpm-x86_64") == 0);
+#else
+    PCHECK(rpm_key == NULL);
+#endif
+    PCHECK(unlink(rpm_sqlite) == 0);
+
+    write_file_mode(rpm_packages, "bdb", 0644);
+    rpm_key = tr_update_platform_key_at(root);
+#if defined(__aarch64__) || defined(__arm64__)
+    PCHECK(rpm_key && strcmp(rpm_key, "linux-rpm-aarch64") == 0);
+#elif defined(__x86_64__) || defined(__amd64__)
+    PCHECK(rpm_key && strcmp(rpm_key, "linux-rpm-x86_64") == 0);
+#else
+    PCHECK(rpm_key == NULL);
+#endif
+    PCHECK(unlink(rpm_packages) == 0);
+    snprintf(p, sizeof(p), "%s/var/lib/rpm", root);
+    (void)rmdir(p);
     snprintf(p, sizeof(p), "%s/var/lib", root);
     (void)rmdir(p);
     snprintf(p, sizeof(p), "%s/var", root);
     (void)rmdir(p);
+
+    char usr_dir[512], usr_lib[512], usr_sys[512], usr_rpm[512], usr_sqlite[512];
+    snprintf(usr_dir, sizeof(usr_dir), "%s/usr", root);
+    snprintf(usr_lib, sizeof(usr_lib), "%s/usr/lib", root);
+    snprintf(usr_sys, sizeof(usr_sys), "%s/usr/lib/sysimage", root);
+    snprintf(usr_rpm, sizeof(usr_rpm), "%s/usr/lib/sysimage/rpm", root);
+    snprintf(usr_sqlite, sizeof(usr_sqlite), "%s/usr/lib/sysimage/rpm/rpmdb.sqlite", root);
+    PCHECK(mkdir(usr_dir, 0755) == 0);
+    PCHECK(mkdir(usr_lib, 0755) == 0);
+    PCHECK(mkdir(usr_sys, 0755) == 0);
+    PCHECK(mkdir(usr_rpm, 0755) == 0);
+    write_file_mode(usr_sqlite, "sqlite", 0644);
+    rpm_key = tr_update_platform_key_at(root);
+#if defined(__aarch64__) || defined(__arm64__)
+    PCHECK(rpm_key && strcmp(rpm_key, "linux-rpm-aarch64") == 0);
+#elif defined(__x86_64__) || defined(__amd64__)
+    PCHECK(rpm_key && strcmp(rpm_key, "linux-rpm-x86_64") == 0);
+#else
+    PCHECK(rpm_key == NULL);
+#endif
+    PCHECK(unlink(usr_sqlite) == 0);
+    (void)rmdir(usr_rpm);
+    (void)rmdir(usr_sys);
+    (void)rmdir(usr_lib);
+    (void)rmdir(usr_dir);
     (void)rmdir(root);
+}
+
+static void test_rpm_manifest_and_commands(void) {
+    const char *good_sha = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    const char *manifest =
+        "{"
+        "  \"version\": \"2.6.1\","
+        "  \"notes\": \"RPM release\","
+        "  \"platforms\": {"
+        "    \"linux-rpm-x86_64\": {\"version\": \"2.6.2\", \"urls\": [\"https://github.com/jaygz316/tailremote/releases/download/v2.6.2/tailremote-2.6.2-1.x86_64.rpm\"], \"sha256\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"},"
+        "    \"linux-rpm-aarch64\": {\"version\": \"2.6.2\", \"urls\": [\"https://dl.tailremote.com/releases/v2.6.2/tailremote-2.6.2-1.aarch64.rpm\"], \"sha256\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}"
+        "  }"
+        "}";
+    tr_update_info_t info;
+    PCHECK(tr_update_parse_manifest_for_platform(manifest, strlen(manifest), "2.6.1",
+                                                 "linux-rpm-x86_64", &info));
+    PCHECK(info.available == true);
+    PCHECK(strcmp(info.latest, "2.6.2") == 0);
+    PCHECK(strcmp(info.pkg_url, "https://github.com/jaygz316/tailremote/releases/download/v2.6.2/tailremote-2.6.2-1.x86_64.rpm") == 0);
+    PCHECK(strcmp(info.sha256, good_sha) == 0);
+
+    PCHECK(tr_update_parse_manifest_for_platform(manifest, strlen(manifest), "2.6.1",
+                                                 "linux-rpm-aarch64", &info));
+    PCHECK(info.available == true);
+    PCHECK(strcmp(info.latest, "2.6.2") == 0);
+    PCHECK(strcmp(info.pkg_url, "https://dl.tailremote.com/releases/v2.6.2/tailremote-2.6.2-1.aarch64.rpm") == 0);
+
+    char cmd[1024];
+    PCHECK(tr_update_format_command_for_platform(
+        "2.6.2",
+        "https://github.com/jaygz316/tailremote/releases/download/v2.6.2/tailremote-2.6.2-1.x86_64.rpm",
+        good_sha, "linux-rpm-x86_64", cmd, sizeof(cmd)));
+    PCHECK(strstr(cmd, "f=\"$d/tailremote-2.6.2-1.x86_64.rpm\"") != NULL);
+    PCHECK(strstr(cmd, "sha256sum -c -") != NULL);
+    PCHECK(strstr(cmd, "sudo dnf install -y \"$f\"") != NULL);
+    PCHECK(strstr(cmd, "sudo rpm -Uvh \"$f\"") != NULL);
+    PCHECK(strstr(cmd, "systemctl --user restart tailremote-host.service") != NULL);
+
+    PCHECK(tr_update_format_command_for_platform(
+        "2.6.2", "https://evil.example.com/bad.rpm",
+        good_sha, "linux-rpm-aarch64", cmd, sizeof(cmd)));
+    PCHECK(strstr(cmd, "evil.example.com") == NULL);
+    PCHECK(strstr(cmd, "f=\"$d/tailremote-2.6.2-1.aarch64.rpm\"") != NULL);
+    PCHECK(strstr(cmd, "'https://github.com/LewisOrton/tailremote/releases/download/v2.6.2/tailremote-2.6.2-1.aarch64.rpm'") != NULL);
+    PCHECK(strstr(cmd, "sudo dnf install -y \"$f\"") != NULL);
 }
 
 static void test_unsupported_manifest_and_commands(void) {
     static const char *const k_unsupported[] = {
-        NULL, "", "linux-rpm-x86_64", "linux-apk-x86_64", "linux-arch-aarch64", "linux-unknown"
+        NULL, "", "linux-apk-x86_64", "linux-arch-aarch64", "linux-unknown"
     };
     const char *manifest =
         "{"
@@ -103,7 +202,7 @@ static void test_unsupported_manifest_and_commands(void) {
         "  \"releaseUrl\": \"https://github.com/LewisOrton/tailremote/releases/tag/v2.5.0\","
         "  \"platforms\": {"
         "    \"linux-arch-x86_64\": {\"version\": \"2.5.0\", \"urls\": [\"https://dl.tailremote.com/releases/v2.5.0/tailremote-2.5.0-1-x86_64.pkg.tar.zst\"], \"sha256\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"},"
-        "    \"linux-rpm-x86_64\": {\"version\": \"2.5.9\", \"urls\": [\"https://dl.tailremote.com/releases/v2.5.9/tailremote.rpm\"], \"sha256\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}"
+        "    \"linux-apk-x86_64\": {\"version\": \"2.5.9\", \"urls\": [\"https://dl.tailremote.com/releases/v2.5.9/tailremote.apk\"], \"sha256\": \"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}"
         "  }"
         "}";
     const char *trusted_arch_url =
@@ -151,8 +250,8 @@ static void test_unsupported_terminal_launch_refused(void) {
         "https://github.com/LewisOrton/tailremote/releases/download/v2.5.0/tailremote-2.5.0-1-x86_64.pkg.tar.zst";
     PCHECK(!tr_update_launch_terminal_for_platform("2.5.0", trusted_url, NULL, NULL));
     PCHECK(!tr_update_launch_terminal_for_platform("2.5.0", trusted_url, NULL, ""));
-    PCHECK(!tr_update_launch_terminal_for_platform("2.5.0", trusted_url, NULL, "linux-rpm-x86_64"));
     PCHECK(!tr_update_launch_terminal_for_platform("2.5.0", trusted_url, NULL, "linux-apk-x86_64"));
+    PCHECK(!tr_update_launch_terminal_for_platform("2.5.0", trusted_url, NULL, "linux-arch-aarch64"));
     PCHECK(access(marker_path, F_OK) != 0);
 
     if (saved_path) {
@@ -218,6 +317,7 @@ static void test_terminal_launch_fallthrough(void) {
 
 int test_update_platform_contracts(void) {
     test_platform_key_roots();
+    test_rpm_manifest_and_commands();
     test_unsupported_manifest_and_commands();
     test_unsupported_terminal_launch_refused();
     test_terminal_launch_fallthrough();

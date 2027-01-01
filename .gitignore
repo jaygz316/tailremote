@@ -6,4 +6,5 @@ macos/dist/
 .DS_Store
 __pycache__/
 dist/
+linux/build/
 tailrtc/.deps/

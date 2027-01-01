@@ -14,6 +14,11 @@ Native C11 Wayland host with PipeWire audio, Wayland/portal capture and input, h
   sudo apt install ./tailremote*amd64.deb   # or tailremote*arm64.deb
   systemctl --user enable --now tailremote-host.service
   ```
+- **Fedora (x86_64 / aarch64):**
+  ```sh
+  sudo dnf install ./tailremote-*.x86_64.rpm   # or tailremote-*.aarch64.rpm
+  systemctl --user enable --now tailremote-host.service
+  ```
 
 Enable HTTPS Certificates in your [Tailscale Admin Console](https://login.tailscale.com/admin/dns) (or switch TailRemote to **LAN / VPN** mode), then run `tailremote status` or open the Hub UI (`tailremote`) to connect.
 
@@ -28,7 +33,7 @@ These environments are actively tested on real x86_64 and ARM64 (`.deb`) setups 
 | **Hyprland** (Omarchy / Arch) | `.pkg.tar.zst` | Native Wayland / wlroots | **Yes** | **Yes** | NVENC / VA-API / SW |
 | **Sway** (Arch / Ubuntu / Debian) | `.pkg.tar.zst` / `.deb` | Native Wayland / wlroots | **Yes** | **Yes** | NVENC / VA-API / SW |
 | **GNOME Wayland** (Ubuntu 24.04+ / Arch) | `.deb` / `.pkg.tar.zst` | `xdg-desktop-portal` + PipeWire | **Yes** | **Yes**¹ | NVENC / VA-API / SW |
-| **KDE Plasma 6 Wayland** (Arch / Ubuntu / Debian) | `.pkg.tar.zst` / `.deb` | `xdg-desktop-portal` + PipeWire | **Yes** | **Yes**² | NVENC / VA-API / SW |
+| **KDE Plasma 6 Wayland** (Arch / Ubuntu / Debian / Fedora) | `.pkg.tar.zst` / `.deb` / `.rpm` | `xdg-desktop-portal` + PipeWire | **Yes** | **Yes**² | NVENC / VA-API / SW |
 
 <sub>¹ GNOME virtual displays use `xdg-desktop-portal` with live Match Screen resize; requires a one-time local approval (remembered automatically) and an active unlocked session.</sub><br />
 <sub>² KDE virtual displays require Plasma 6.5+ (live Match Screen resize requires Plasma 6.8+) and a one-time local approval (remembered automatically).</sub><br />
@@ -57,6 +62,19 @@ Requires CMake 3.20+, Ninja, pkg-config, a C11 compiler, Wayland development hea
 ```sh
 cmake -S linux -B linux/build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build linux/build
+```
+
+On Fedora:
+
+```sh
+sudo dnf install cmake ninja-build gcc pkgconf-pkg-config wayland-devel wayland-protocols-devel \
+  libdrm-devel pipewire-devel openssl-devel pam-devel systemd-devel libei-devel rpm-build python3
+```
+
+Package a Fedora RPM from a built binary:
+
+```sh
+./linux/packaging/rpm/build-rpm.sh --binary linux/build/tailremote --version 2.6.1 --arch x86_64 --out-dir dist
 ```
 
 Run the C contract test suite with:

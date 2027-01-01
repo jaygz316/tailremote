@@ -2,6 +2,8 @@
 
 #include <ctype.h>
 #include <dirent.h>
+#include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -9,6 +11,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/utsname.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #ifdef TAILREMOTE_HAS_SDBUS
@@ -168,8 +171,46 @@ const char *tr_diag_detect_pkg_source_in(const char *pacman_local_dir,
     return "manual";
 }
 
+static bool rpm_db_exists(void) {
+    static const char *const k_rpm_dbs[] = {
+        "/usr/lib/sysimage/rpm/rpmdb.sqlite",
+        "/var/lib/rpm/rpmdb.sqlite",
+        "/var/lib/rpm/Packages",
+    };
+    for (size_t i = 0; i < sizeof(k_rpm_dbs) / sizeof(k_rpm_dbs[0]); ++i) {
+        if (access(k_rpm_dbs[i], R_OK) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool rpm_package_installed(const char *pkg_name) {
+    pid_t pid = fork();
+    if (pid < 0) return false;
+    if (pid == 0) {
+        int devnull = open("/dev/null", O_WRONLY);
+        if (devnull >= 0) {
+            dup2(devnull, STDOUT_FILENO);
+            dup2(devnull, STDERR_FILENO);
+            close(devnull);
+        }
+        execlp("rpm", "rpm", "-q", "--quiet", pkg_name, (char *)NULL);
+        _exit(127);
+    }
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0) {
+        if (errno != EINTR) return false;
+    }
+    return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+
 const char *tr_diag_detect_pkg_source(void) {
-    return tr_diag_detect_pkg_source_in("/var/lib/pacman/local", "/var/lib/dpkg/status");
+    const char *src = tr_diag_detect_pkg_source_in("/var/lib/pacman/local", "/var/lib/dpkg/status");
+    if (strcmp(src, "manual") == 0 && rpm_db_exists() && rpm_package_installed("tailremote")) {
+        return "rpm";
+    }
+    return src;
 }
 
 void tr_diag_format_render_nodes_in(const char *dri_dir, char *out, size_t cap) {

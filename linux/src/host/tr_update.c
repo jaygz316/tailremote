@@ -280,6 +280,7 @@ static bool normalize_sha256_hex(const char *raw, char out[65]) {
 static bool is_trusted_pkg_url(const char *url) {
     if (!tr_update_is_safe_url(url) || has_url_traversal(url)) return false;
     return strncmp(url, "https://github.com/LewisOrton/tailremote/releases/download/", 59) == 0 ||
+           strncmp(url, "https://github.com/jaygz316/tailremote/releases/download/", 57) == 0 ||
            strncmp(url, "https://dl.tailremote.com/releases/", 35) == 0;
 }
 
@@ -293,8 +294,32 @@ static bool is_arch_platform(const char *platform_key) {
     return platform_key && strcmp(platform_key, "linux-arch-x86_64") == 0;
 }
 
+static bool is_rpm_platform(const char *platform_key) {
+    return platform_key &&
+           (strcmp(platform_key, "linux-rpm-x86_64") == 0 ||
+            strcmp(platform_key, "linux-rpm-aarch64") == 0);
+}
+
 static bool is_supported_platform(const char *platform_key) {
-    return is_deb_platform(platform_key) || is_arch_platform(platform_key);
+    return is_deb_platform(platform_key) ||
+           is_arch_platform(platform_key) ||
+           is_rpm_platform(platform_key);
+}
+
+static bool has_rpm_db_at(const char *prefix) {
+    static const char *const k_rpm_dbs[] = {
+        "/usr/lib/sysimage/rpm/rpmdb.sqlite",
+        "/var/lib/rpm/rpmdb.sqlite",
+        "/var/lib/rpm/Packages",
+    };
+    char path[512];
+    for (size_t i = 0; i < sizeof(k_rpm_dbs) / sizeof(k_rpm_dbs[0]); ++i) {
+        int n = snprintf(path, sizeof(path), "%s%s", prefix, k_rpm_dbs[i]);
+        if (n > 0 && (size_t)n < sizeof(path) && access(path, R_OK) == 0) {
+            return true;
+        }
+    }
+    return false;
 }
 
 const char *tr_update_platform_key_at(const char *root_dir) {
@@ -322,6 +347,15 @@ const char *tr_update_platform_key_at(const char *root_dir) {
     if (has_pacman) {
 #if defined(__x86_64__) || defined(__amd64__)
         return "linux-arch-x86_64";
+#else
+        return NULL;
+#endif
+    }
+    if (has_rpm_db_at(prefix)) {
+#if defined(__aarch64__) || defined(__arm64__)
+        return "linux-rpm-aarch64";
+#elif defined(__x86_64__) || defined(__amd64__)
+        return "linux-rpm-x86_64";
 #else
         return NULL;
 #endif
@@ -502,6 +536,7 @@ bool tr_update_format_command_for_platform(const char *latest_version, const cha
 
     const char *plat = platform_key;
     bool is_deb = is_deb_platform(plat);
+    bool is_rpm = is_rpm_platform(plat);
 
     char url_buf[320];
     if (pkg_url && is_trusted_pkg_url(pkg_url)) {
@@ -511,6 +546,11 @@ bool tr_update_format_command_for_platform(const char *latest_version, const cha
         snprintf(url_buf, sizeof(url_buf),
                  "https://github.com/LewisOrton/tailremote/releases/download/v%s/tailremote_%s_%s.deb",
                  norm_ver, norm_ver, deb_arch);
+    } else if (is_rpm) {
+        const char *rpm_arch = strcmp(plat, "linux-rpm-aarch64") == 0 ? "aarch64" : "x86_64";
+        snprintf(url_buf, sizeof(url_buf),
+                 "https://github.com/LewisOrton/tailremote/releases/download/v%s/tailremote-%s-1.%s.rpm",
+                 norm_ver, norm_ver, rpm_arch);
     } else {
         snprintf(url_buf, sizeof(url_buf),
                  "https://github.com/LewisOrton/tailremote/releases/download/v%s/tailremote-%s-1-x86_64.pkg.tar.zst",
@@ -530,6 +570,18 @@ bool tr_update_format_command_for_platform(const char *latest_version, const cha
                      "systemctl --user reenable tailremote-host.service) && "
                      "systemctl --user restart tailremote-host.service)",
                      norm_ver, deb_arch, url_buf, sha_norm);
+    } else if (is_rpm) {
+        const char *rpm_arch = strcmp(plat, "linux-rpm-aarch64") == 0 ? "aarch64" : "x86_64";
+        n = snprintf(out, cap,
+                     "d=$(mktemp -d) && (trap 'rm -rf \"$d\"' EXIT; "
+                     "f=\"$d/tailremote-%s-1.%s.rpm\"; curl -fsSL -o \"$f\" '%s' && "
+                     "printf '%%s  %%s\\n' '%s' \"$f\" | sha256sum -c - && "
+                     "(command -v dnf >/dev/null 2>&1 && sudo dnf install -y \"$f\" || sudo rpm -Uvh \"$f\") && "
+                     "systemctl --user daemon-reload && "
+                     "(! systemctl --user is-enabled --quiet tailremote-host.service || "
+                     "systemctl --user reenable tailremote-host.service) && "
+                     "systemctl --user restart tailremote-host.service)",
+                     norm_ver, rpm_arch, url_buf, sha_norm);
     } else {
         n = snprintf(out, cap,
                      "d=$(mktemp -d) && (trap 'rm -rf \"$d\"' EXIT; "

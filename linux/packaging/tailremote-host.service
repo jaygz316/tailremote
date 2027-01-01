@@ -8,6 +8,7 @@ StartLimitBurst=10
 
 [Service]
 Type=simple
+EnvironmentFile=-%h/.config/tailremote/telemetry.env
 ExecStart=/usr/bin/tailremote up
 Restart=on-failure
 RestartSec=3

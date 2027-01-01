@@ -144,6 +144,8 @@ set(TR_LINUX_SOURCES
   src/util/tr_proc_spawn.c
   src/util/tr_curl.c
   src/util/tr_diag.c
+  src/util/tr_glitchtip.c
+  src/util/tr_telemetry.c
   src/util/tr_hypr.c
   src/tr_settings.c
   src/tr_tailscale.c
@@ -742,6 +744,11 @@ if(BUILD_TESTING)
       COMMAND ${Python3_EXECUTABLE}
         "${CMAKE_CURRENT_SOURCE_DIR}/../tests/linux/test_deb_packaging_contract.py"
     )
+    add_test(
+      NAME test_rpm_packaging_contract
+      COMMAND ${Python3_EXECUTABLE}
+        "${CMAKE_CURRENT_SOURCE_DIR}/../tests/linux/test_rpm_packaging_contract.py"
+    )
   endif()
 endif()
 
@@ -797,4 +804,19 @@ if(BUILD_TESTING)
     $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>)
   target_link_libraries(test_vaapi_dmabuf_import PRIVATE dl pthread)
   add_test(NAME test_vaapi_dmabuf_import COMMAND test_vaapi_dmabuf_import)
+
+  add_executable(test_telemetry
+    tests/test_telemetry.c
+    src/util/tr_glitchtip.c
+    src/util/tr_telemetry.c
+    src/util/tr_diag.c
+    src/util/tr_curl.c
+  )
+  target_include_directories(test_telemetry PRIVATE include src)
+  target_compile_definitions(test_telemetry PRIVATE _GNU_SOURCE)
+  target_compile_options(test_telemetry PRIVATE
+    -Wall -Wextra -Werror
+    $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>)
+  target_link_libraries(test_telemetry PRIVATE dl pthread)
+  add_test(NAME test_telemetry COMMAND test_telemetry)
 endif()

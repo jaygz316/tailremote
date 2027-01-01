@@ -202,7 +202,10 @@ static void test_command_formatting(void) {
     const char *hashes[] = { NULL, "", "0123",
         "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef0",
         "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdeg" };
-    const char *platforms[] = { "linux-arch-x86_64", "linux-deb-amd64", "linux-deb-arm64" };
+    const char *platforms[] = {
+        "linux-arch-x86_64", "linux-deb-amd64", "linux-deb-arm64",
+        "linux-rpm-x86_64", "linux-rpm-aarch64"
+    };
     for (size_t i = 0; i < sizeof(platforms) / sizeof(platforms[0]); ++i) {
         for (size_t j = 0; j < sizeof(hashes) / sizeof(hashes[0]); ++j) {
             cmd[0] = 'x';
@@ -264,7 +267,9 @@ static void test_command_formatting(void) {
     if (plat) {
         CHECK(strcmp(plat, "linux-arch-x86_64") == 0 ||
               strcmp(plat, "linux-deb-amd64") == 0 ||
-              strcmp(plat, "linux-deb-arm64") == 0);
+              strcmp(plat, "linux-deb-arm64") == 0 ||
+              strcmp(plat, "linux-rpm-x86_64") == 0 ||
+              strcmp(plat, "linux-rpm-aarch64") == 0);
         CHECK(tr_update_format_command("2.4.0", NULL, good_sha, cmd, sizeof(cmd)));
         CHECK(strstr(cmd, "systemctl --user restart tailremote-host.service") != NULL);
     } else {
@@ -349,7 +354,9 @@ static void *manifest_server_thread(void *arg) {
         "{\"version\":\"9.9.9\",\"notes\":\"Web update test\",\"platforms\":{"
         "\"linux-arch-x86_64\":{\"version\":\"9.9.9\",\"urls\":[\"https://dl.tailremote.com/releases/v9.9.9/tailremote-9.9.9-1-x86_64.pkg.tar.zst\"],\"sha256\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"},"
         "\"linux-deb-amd64\":{\"version\":\"9.9.9\",\"urls\":[\"https://dl.tailremote.com/releases/v9.9.9/tailremote_9.9.9_amd64.deb\"],\"sha256\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"},"
-        "\"linux-deb-arm64\":{\"version\":\"9.9.9\",\"urls\":[\"https://dl.tailremote.com/releases/v9.9.9/tailremote_9.9.9_arm64.deb\"],\"sha256\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}}}";
+        "\"linux-deb-arm64\":{\"version\":\"9.9.9\",\"urls\":[\"https://dl.tailremote.com/releases/v9.9.9/tailremote_9.9.9_arm64.deb\"],\"sha256\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"},"
+        "\"linux-rpm-x86_64\":{\"version\":\"9.9.9\",\"urls\":[\"https://dl.tailremote.com/releases/v9.9.9/tailremote-9.9.9-1.x86_64.rpm\"],\"sha256\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"},"
+        "\"linux-rpm-aarch64\":{\"version\":\"9.9.9\",\"urls\":[\"https://dl.tailremote.com/releases/v9.9.9/tailremote-9.9.9-1.aarch64.rpm\"],\"sha256\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"}}}";
     while (!atomic_load(&ctx->stop)) {
         struct pollfd pfd = { .fd = ctx->srv_fd, .events = POLLIN, .revents = 0 };
         if (poll(&pfd, 1, 50) <= 0) continue;
@@ -360,7 +367,7 @@ static void *manifest_server_thread(void *arg) {
         (void)recv(cfd, req_buf, sizeof(req_buf), 0);
         while (!atomic_load(&ctx->allow_manifest) && !atomic_load(&ctx->stop)) nap_ms(20);
         if (!atomic_load(&ctx->stop)) {
-            char advancing_body[512];
+            char advancing_body[1024];
             const char *body = kBody;
             int release = atomic_load(&ctx->release);
             if (release) {
@@ -369,8 +376,10 @@ static void *manifest_server_thread(void *arg) {
                          "{\"version\":\"%s\",\"platforms\":{"
                          "\"linux-arch-x86_64\":{\"sha256\":\"%s\"},"
                          "\"linux-deb-amd64\":{\"sha256\":\"%s\"},"
-                         "\"linux-deb-arm64\":{\"sha256\":\"%s\"}}}",
-                         release == 231 ? "2.3.1" : "2.4.0", sha, sha, sha);
+                         "\"linux-deb-arm64\":{\"sha256\":\"%s\"},"
+                         "\"linux-rpm-x86_64\":{\"sha256\":\"%s\"},"
+                         "\"linux-rpm-aarch64\":{\"sha256\":\"%s\"}}}",
+                         release == 231 ? "2.3.1" : "2.4.0", sha, sha, sha, sha, sha);
                 body = advancing_body;
             }
             char resp[2048];

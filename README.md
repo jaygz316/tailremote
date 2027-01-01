@@ -4,115 +4,124 @@
 
 <img src="docs/assets/logo.png" width="88" height="88" alt="TailRemote" />
 
-# TailRemote
+# TailRemote (Fedora fork)
 
-**The fastest remote desktop. 0.5 MB native host (macOS · Windows · Linux) over Tailscale & LAN.**
+**Native remote desktop host (macOS, Windows, Linux) over Tailscale and LAN.**
 
-**[Native Apps: iPad, Android, Desktop & Steam Deck (via Steam) · Join TestFlight →](https://tailremote.com/apps)**
+This is `jaygz316/tailremote`, a Fedora-first fork of [LewisOrton/tailremote](https://github.com/LewisOrton/tailremote) (AGPL-3.0). It adds end-to-end hardware AV1, zero-copy NVENC DMA-BUF and HDR10, 500 Mbps stream profiles, KDE Plasma 6.8+ integration, and optional VictoriaLogs and GlitchTip telemetry.
 
-**[Website](https://tailremote.com)** &nbsp;·&nbsp; **[Docs](https://tailremote.com/docs)** &nbsp;·&nbsp; **[#1 Benchmark](https://tailremote.com/blog/fastest-remote-desktop-benchmark)** &nbsp;·&nbsp; **[Mac Benchmark](https://tailremote.com/blog/best-remote-desktop-for-mac-benchmark)** &nbsp;·&nbsp; **[Support](https://buymeacoffee.com/lewisorton)**
+**[Releases](https://github.com/jaygz316/tailremote/releases/latest)** &nbsp;·&nbsp; **[Issues](https://github.com/jaygz316/tailremote/issues)** &nbsp;·&nbsp; **[Linux support matrix](linux/README.md)** &nbsp;·&nbsp; **[TailRTC](tailrtc/README.md)** &nbsp;·&nbsp; **[Upstream](https://github.com/LewisOrton/tailremote)**
 
-<sub>
-<b>English</b> ·
-<a href="docs/i18n/README.zh-CN.md">简体中文</a> ·
-<a href="docs/i18n/README.zh-TW.md">繁體中文</a> ·
-<a href="docs/i18n/README.ja.md">日本語</a> ·
-<a href="docs/i18n/README.ko.md">한국어</a> ·
-<a href="docs/i18n/README.de.md">Deutsch</a> ·
-<a href="docs/i18n/README.fr.md">Français</a> ·
-<a href="docs/i18n/README.es.md">Español</a> ·
-<a href="docs/i18n/README.pt.md">Português</a>
-</sub>
-
-<br /><br />
+<br />
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.svg" />
   <source media="(prefers-color-scheme: light)" srcset="docs/assets/hero-light.svg" />
-  <img src="docs/assets/hero-dark.svg" width="900" alt="TailRemote: under-0.5 MB native macOS, Windows, and Linux (Wayland) remote desktop host streaming 120fps hardware HEVC via P2P WebRTC to any browser over Tailscale or LAN" />
+  <img src="docs/assets/hero-dark.svg" width="900" alt="TailRemote native macOS, Windows, and Linux Wayland remote desktop host streaming hardware video via peer-to-peer WebRTC to any browser over Tailscale or LAN" />
 </picture>
 
 </div>
 
 <br />
 
-> Every modern browser already decodes hardware HEVC over WebRTC. Your devices already share an encrypted WireGuard tunnel. Yet remote desktop software still demands 100 MB Electron clients, cloud accounts, and third-party relays.
->
-> **TailRemote is the missing 0.5 MB native host.** Install it on macOS, Windows, or Linux (Wayland), open a link or scan a QR code on any desktop, iPad, or phone, and your screen is right there - at up to 120fps, peer-to-peer.
+Install TailRemote on the machine you want to control, open a link or scan a QR code in any modern browser, and stream your desktop at up to 120 fps over a peer-to-peer WebRTC connection. On Linux, the host is a pure C11 Wayland binary (~0.5 MB packaged) with no Electron, Qt, WebView, or FFmpeg runtime.
 
-<br />
+## Quick start
 
-## Real-World Benchmark
+Download the latest packages built from this fork:
 
-<div align="center">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-apps-dark.svg" />
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/bench-apps-light.svg" />
-  <img src="docs/assets/bench-apps-dark.svg" width="900" alt="TailRemote 9-App Benchmark (240 ms RTT)" />
-</picture>
+| Platform | Download | Size | Notes |
+| :--- | :--- | ---: | :--- |
+| **Fedora / RHEL** (`x86_64`) | [tailremote-x86_64.rpm](https://github.com/jaygz316/tailremote/releases/latest/download/tailremote-x86_64.rpm) | ~0.55 MB | Includes `firewalld` service and hardened systemd user unit |
+| **Fedora / RHEL** (`aarch64`) | [tailremote-aarch64.rpm](https://github.com/jaygz316/tailremote/releases/latest/download/tailremote-aarch64.rpm) | ~0.56 MB | Includes `firewalld` service and hardened systemd user unit |
+| **Ubuntu / Debian** (`amd64`) | [tailremote-amd64.deb](https://github.com/jaygz316/tailremote/releases/latest/download/tailremote-amd64.deb) | ~0.47 MB | Ubuntu 24.04+ and Debian |
+| **Ubuntu / Debian** (`arm64`) | [tailremote-arm64.deb](https://github.com/jaygz316/tailremote/releases/latest/download/tailremote-arm64.deb) | ~0.46 MB | Ubuntu 24.04+ and Debian |
+| **Arch Linux** (`x86_64`) | [tailremote-x86_64.pkg.tar.zst](https://github.com/jaygz316/tailremote/releases/latest/download/tailremote-x86_64.pkg.tar.zst) | ~0.53 MB | Arch and Omarchy |
+| **macOS** (`arm64`, 14.0+) | [TailRemote-arm64.dmg](https://github.com/jaygz316/tailremote/releases/latest/download/TailRemote-arm64.dmg) · [.zip](https://github.com/jaygz316/tailremote/releases/latest/download/TailRemote-arm64.zip) · [.tar.xz](https://github.com/jaygz316/tailremote/releases/latest/download/TailRemote-arm64.tar.xz) | ~0.60 MB | Ad-hoc signed in fork CI |
+| **Windows** (`x64`, 10 / 11) | [TailRemote-windows-x64-setup.exe](https://github.com/jaygz316/tailremote/releases/latest/download/TailRemote-windows-x64-setup.exe) · [Portable .zip](https://github.com/jaygz316/tailremote/releases/latest/download/TailRemote-windows-x64.zip) | ~0.57 MB | Unsigned in fork CI |
 
-<sub>**[▶ 4K60 Video](https://www.youtube.com/watch?v=Bq3B-bukrRM)** · **[Full Report](https://tailremote.com/blog/fastest-remote-desktop-benchmark)** · **[Mac Benchmark](https://tailremote.com/blog/best-remote-desktop-for-mac-benchmark)** · **[Benchmark Repo](https://github.com/LewisOrton/remote-desktop-benchmark)**</sub>
-</div>
+Every release also publishes versioned filenames, `SHA256SUMS.txt`, per-file `.sha256` digests, and `latest.json` on the [latest release page](https://github.com/jaygz316/tailremote/releases/latest).
 
-<br />
+### Install on Linux
 
-## Quick Start
+```sh
+# Fedora / RHEL (replace x86_64 with aarch64 if needed)
+sudo dnf install -y ./tailremote-x86_64.rpm
 
-Ask your agent to install it:
+# Ubuntu / Debian (replace amd64 with arm64 if needed)
+sudo apt install ./tailremote-amd64.deb
 
-```text
-Read https://tailremote.com/SKILL.md and install TailRemote on this machine
+# Arch Linux
+sudo pacman -U tailremote-x86_64.pkg.tar.zst
+
+# Enable and start the user service
+systemctl --user daemon-reload
+systemctl --user enable --now tailremote-host.service
 ```
 
-Or, if you prefer the traditional way:
+After installation:
 
-| Platform | Download |
-| :--- | :--- |
-| **macOS** · 14.0+ (Apple Silicon) | [TailRemote-arm64.dmg](https://github.com/LewisOrton/tailremote/releases/latest/download/TailRemote-arm64.dmg) (0.59 MB) · [R2 Mirror](https://dl.tailremote.com/releases/latest/TailRemote-arm64.dmg) |
-| **Windows** · 10 / 11 (x64) | [TailRemote-windows-x64-setup.exe](https://github.com/LewisOrton/tailremote/releases/latest/download/TailRemote-windows-x64-setup.exe) (0.56 MB) · [Portable .zip](https://github.com/LewisOrton/tailremote/releases/latest/download/TailRemote-windows-x64.zip) · [R2 Mirror](https://dl.tailremote.com/releases/latest/TailRemote-windows-x64-setup.exe) |
-| **Linux** · Wayland ([Support Matrix](linux/README.md)) | [Arch `.pkg.tar.zst` & Ubuntu/Debian `.deb`](https://github.com/LewisOrton/tailremote/releases/latest) (~0.36 MB) |
+1. Enable HTTPS certificates in your [Tailscale Admin Console](https://login.tailscale.com/admin/dns), or switch TailRemote to **LAN / VPN** mode for local networks, Headscale, NetBird, ZeroTier, or WireGuard.
+2. Run `tailremote status` or open `https://<your-machine>.ts.net:7443` in a browser (or scan the QR code in the Hub UI).
+3. On macOS, drag `TailRemote.app` to `/Applications` and grant Screen Recording and Accessibility permissions. Because fork CI builds ad-hoc macOS bundles and unsigned Windows installers, your OS may warn on first launch.
 
-1. **Install the host** on the machine you want to control - on macOS, drag **TailRemote.app** to `/Applications` and grant **Screen Recording** & **Accessibility**; on Windows, run the single-file installer (see [windows/README.md](windows/README.md)); on Linux (Wayland), install the `.pkg.tar.zst` or `.deb` package and enable `tailremote-host.service` (see [linux/README.md](linux/README.md) for the full support matrix).
-2. **Enable HTTPS Certificates** in your [Tailscale Admin Console](https://login.tailscale.com/admin/dns) - or switch TailRemote to **LAN / VPN** mode for local networks, Headscale, NetBird, ZeroTier, or custom WireGuard.
-3. **Connect** by opening `https://<your-machine>.ts.net:7443` in any browser or scanning the QR code in TailRemote - no TailRemote viewer app needed (in Tailscale mode, your viewing device needs tailnet access; in LAN / VPN mode, open directly).
+### Firewall ports
 
-> **Restrictive Tailscale grants / firewalls:** the web UI uses `tcp:7443`, while WebRTC media uses ephemeral peer-to-peer UDP (`udp:*`). Allow both from viewer to host so ICE does not stall at `checking`.
+The web UI and signaling use `tcp/7443` in Tailscale mode and `tcp/7444` in Direct mode (HTTP and TLS share port `7444`). WebRTC media uses ephemeral peer-to-peer UDP (`udp:*`). Allow both directions between viewer and host so ICE does not stall at `checking`.
 
-<br />
+The Fedora RPM installs `/usr/lib/firewalld/services/tailremote.xml` covering `tcp/7443` and `tcp/7444`:
 
-## How It Compares
+```sh
+sudo firewall-cmd --permanent --add-service=tailremote
+sudo firewall-cmd --reload
+```
 
-<div align="center">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/compare-dark.svg" />
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/compare-light.svg" />
-  <img src="docs/assets/compare-dark.svg" width="800" alt="TailRemote feature comparison matrix against TeamViewer, RustDesk, Parsec, and Moonlight + Sunshine: 0.5 MB native host, any browser viewer without an app, no vendor account or paywall, 120fps hardware HEVC, built-in virtual display and screen match, remote unlock, agent-friendly CLI and SKILL.md, Linux Wayland host, and 3-OS HDR10" />
-</picture>
-</div>
+## What this fork adds
 
-<details>
-<summary>View full text comparison table</summary>
+### Hardware AV1 encoding end-to-end
 
-| | **TailRemote** | TeamViewer | RustDesk | Parsec | Moonlight + Sunshine |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| **Browser viewer (no viewer app)** | **Any browser** | Paid / account | Pro / preview | Chromium (Windows hosts) | No |
-| **Host size** | **~0.5 MB** (macOS / Win / Linux) | 65–200 MB | 26–89 MB | 50–120 MB installed (3–5 MB downloader) | 10–43 MB (Sunshine) |
-| **No account / paywall** | **Yes** (AGPL-3.0, P2P) | Paid / popups | **Yes** (self-host) | Account / Warp paid | **Yes** |
-| **120fps hardware HEVC** | **Yes** | No (60fps max) | **Yes** | **Yes** | **Yes** |
-| **Virtual display + Match** | **Yes** (macOS / Win / Linux) | Paid / limited | Windows only | Windows (extras paid) | External VDD |
-| **Remote unlock (Lock / UAC)** | **Yes** | **Yes** | **Yes** | **Yes** | **Yes** |
-| **Agent-friendly** | **Yes** (CLI + `SKILL.md`) | No | No | No | No |
-| **Linux host** | **Yes** (Wayland · [matrix](linux/README.md)) | **Yes** | **Yes** | Client only | **Yes** |
-| **HDR10 streaming** | **Yes** | No | No | No | **Yes** |
-| **Ad-hoc support (no VPN)** | No | **Yes** | **Yes** | Account | No |
-| **4:4:4 chroma** | Planned | No | **Yes** | Paid (Warp) | **Yes** |
-| **Gamepad** | Planned | No | No | **Yes** | **Yes** |
+- `TailRTC` adds `TAILRTC_CODEC_AV1`, an AOM RTP packetizer (`tailrtc/src/rtp_av1.c`) that strips temporal delimiter and padding OBUs plus inline LEB128 sizes, and SDP offer/answer negotiation preferring `profile=0`.
+- The Linux host adds NVENC SDK 12.0 AV1 encoding (`NV_ENC_LEVEL_AV1_AUTOSELECT = 24`) with High Tier (`tier = 1`) above 100 Mbps and automatic fallback to tier 0 or H.264 if initialization fails.
+- The browser viewer detects `supportsEfficientAV1`, selects AV1, H.265, or H.264 automatically (keeping H.265 Main10 for HDR), falls back on decode failure, supports `?codec=av1`, and exposes a **Codec** selector in the stream panel.
 
-</details>
+### Zero-copy NVENC DMA-BUF and HDR10
 
-<br />
+- Headless EGL/GL FBO blit and CUDA GL interop (`linux/src/encoder/tr_nvenc_dmabuf.c`) converts captured DMA-BUF frames directly on the GPU into NVENC input buffers, handling scaling, `y_invert`, and tiled NVIDIA modifiers in one pass.
+- The encoder maintains a process-wide shared NVIDIA `EGLDisplay`, an 8-slot `EGLImageKHR` LRU cache, explicit `DMA_BUF_IOCTL_EXPORT_SYNC_FILE` synchronization, a dedicated non-blocking `CUstream`, and `GL_RGBA16` plus a PTX packer for zero-copy 10-bit HDR10 (`ABGR2101010` to `NV_ENC_BUFFER_FORMAT_ABGR10`).
+- PipeWire negotiation queries `eglQueryDmaBufModifiersEXT` and advertises real tiled NVIDIA modifiers before `LINEAR` for both SDR and HDR10, with 6 capture buffers and a 3-failure threshold before falling back to SHM.
+- Wlroots GBM capture permits NVIDIA render nodes when `tr_nvenc_supports_dmabuf` succeeds.
 
-## Under the Hood
+### Stream profiles, encoder controls, and 500 Mbps ceiling
+
+- The browser **Mode** selector provides **Maxxing**, **Gaming**, **Quality**, and **Data Saver**, applying live encoder reconfiguration without disconnecting.
+- **Advanced & diagnostics** adds controls for codec, encoder backend (`Auto`, `NVENC`, `VA-API`, `Software`), NVENC preset (`P1` through `P7`, zero B-frames enforced across all profiles), frame rate cap, max bitrate up to 500 Mbps (defaults: 100 Mbps for Auto, 150 Mbps for Gaming, 250 Mbps for Quality), latency buffer (`Auto`, `Min`, `Smooth`), HDR toggle on HDR displays, Ctrl/Cmd swap, image refresh, and reset.
+- Outside Data Saver, the host and viewer enforce a 60 fps floor (Gaming ignores caps below 60 fps). Gaming selects `P1`, single-pass rate control, and a tighter VBV (`bitrate / 10`); Quality selects `P6`/`P5`, full-resolution two-pass, AQ strength 10, and VBV `/ 4`.
+- `TailRTC` expands gigabit transport headroom with 4096 slab and history slots, an 8192-packet BWE ring, 4 MB UDP socket buffers, a 750 Mbps audio pace cap, and a 25 Mbps initial pre-BWE video target (ramping up to 50 Mbps on clean LAN paths).
+
+### Linux transport and latency optimizations
+
+- UDP sockets set DSCP `AF41` (`0x88`) for Wi-Fi WMM `AC_VI` prioritization.
+- The `tailrtc-io` thread replaces `pipe()`/`select()` with Linux `eventfd()`/`ppoll()`, runs at nice `-5`, removes locking from the SPSC audio ring, and batches up to 16 SRTP packets per `sendmmsg()` syscall.
+- On clean paths with RTT under 15 ms, RTP `playout-delay` is capped at 0 to 10 ms (up to 40 ms when impaired).
+- PipeWire audio adds Opus silence DTX suppression so idle audio does not keep the playout buffer elevated.
+- PipeWire capture negotiates `SPA_META_VideoDamage` and skips full video re-encodes on cursor-only updates when `show_cursor` is off. VA-API bumps `TR_VAAPI_DMABUF_CACHE_SIZE` from 4 to 8.
+- Portal/EIS input drops redundant monitor wakeups and preserves discrete scroll detents.
+
+### Fedora and KDE Plasma 6.8+ support
+
+- `linux/packaging/rpm/tailremote.spec` targets Fedora and RHEL on `x86_64` and `aarch64`, with `firewalld` XML, exact runtime dependencies, guarded `systemd-update-helper` scriptlets, and Release hardening (`-Os` cold code, `-O3` media hot paths, PIE, `RELRO`/`BIND_NOW`, `_FORTIFY_SOURCE=3`, stack clash protection, CFI/BTI, build IDs, and unwind tables plus frame pointers for `backtrace()` and `perf`).
+- `tailremote-host.service` loads optional `~/.config/tailremote/telemetry.env`, sets `Slice=session.slice`, `ManagedOOMPreference=avoid`, `OOMScoreAdjust=-200`, `UMask=0077`, and `LimitNOFILE=8192`, and keeps PAM `unix_chkpwd`, CUDA, and Mesa JIT working.
+- The in-app updater points to `jaygz316/tailremote`, detects RPM installs via `/usr/lib/sysimage/rpm/rpmdb.sqlite`, adds `ptyxis` and `kgx` terminals, and supports `dnf`, `rpm-ostree` (Atomic Desktops), and `rpm`.
+- KDE Plasma 6 support adds PAM remote unlock, DPMS wake via `org.freedesktop.ScreenSaver.SimulateUserActivity` and `kscreen-doctor --dpms on`, deferred portal starts while locked with exponential backoff (500 ms to 10 s), and KWin `/Scripting` window pull and restore (`POST /api/displays/{id}/pull-windows`).
+- The viewer adds virtual display presets (Fold `1104x960@2x`, Tablet `1280x800@2x`, 1080p `1920x1080@1x`, 1440p `2560x1440@1x`) and persists per-device auto-recreation preferences in `localStorage` (`tailremote.virtualDisplay`).
+
+### Optional telemetry and Prometheus metrics
+
+Telemetry is off by default. It activates only when `VLOGS_URL` / `TAILREMOTE_VLOGS_URL` or `GLITCHTIP_DSN` / `TAILREMOTE_GLITCHTIP_DSN` is set, and `TAILREMOTE_NO_TELEMETRY=1` forces it off. When enabled, the host streams scrubbed JSONLine logs and structured `tailremote.UsageMetric` events to VictoriaLogs, reports fatal crashes and errors to GlitchTip, and saves crash backtraces to `~/.cache/tailremote/last-crash.log`.
+
+The local HTTP API also exposes Prometheus 0.0.4 metrics at `GET /api/metrics` (`tailremote_up`, `tailremote_info`, `tailremote_displays_total`, `tailremote_portal_timeouts_total`, `tailremote_sessions_active`, and per-session gauges labeled by `codec`, `encoder`, `capture`, and `direct`).
+
+## Architecture
 
 <div align="center">
 <picture>
@@ -124,129 +133,74 @@ Or, if you prefer the traditional way:
 
 <br />
 
-<details>
-<summary>View the TailRemote architecture in text</summary>
+| Component | Stack |
+| :--- | :--- |
+| **Linux host** (`linux/`) | C11, Wayland Hub and SNI tray, PipeWire audio, Wayland/wlroots and `xdg-desktop-portal` capture and input, NVENC/VA-API/x264/OpenH264, `TailOpus`, POSIX sockets |
+| **macOS host** (`macos/`) | Swift, AppKit, ScreenCaptureKit, VideoToolbox, AudioToolbox, CGVirtualDisplay, `Network.framework` |
+| **Windows host** (`windows/`) | C++, Win32/Direct2D, DXGI/WGC, WMF/NVENC/AMF/QSV, WASAPI, `TailOpus`, signed VDD, Winsock2 |
+| **[`TailRTC`](tailrtc/README.md)** | Pure-C11 WebRTC stack: ICE/STUN, DTLS 1.2, SRTP, TWCC/GCC congestion control, SCTP DataChannels, Audio RED, AV1/HEVC/H.264 RTP packetizers |
+| **`TailVision`** | Pure-C11 closed-loop bitrate and image quality controller |
+| **`TailHTTP`** | Zero-dependency RFC 9112 HTTP/1.1 server serving the embedded web UI and signaling, with dual HTTP/TLS on port `7444` in Direct mode |
 
-| Native host | Language, UI, capture, codecs, displays, and networking |
-| --- | --- |
-| macOS | Swift · AppKit · ScreenCaptureKit · VideoToolbox · AudioToolbox · CGVirtualDisplay · `Network.framework` |
-| Windows | C++ · Win32/Direct2D · DXGI/WGC · WMF/NVENC/AMF/QSV · WASAPI · `TailOpus` · Signed VDD · Winsock2 |
-| Linux | C11 · Wayland Hub + SNI system tray · Wayland/PipeWire/Portal · VA-API/NVENC · `TailOpus` · POSIX sockets |
+## CLI
 
-**Closed-loop media pipeline**
-
-Raw frames → `TailVision` ↔ Hardware encoder (HEVC / H.264 / Main10 HDR) ↔ `TailRTC`
-
-- **`TailVision`** tracks screen activity and continuously tunes quality for available bandwidth and GPU load, learning from each frame's encoded size and visual error.
-- **[`TailRTC`](tailrtc/README.md)** is a pure-C11 WebRTC stack implementing ICE/STUN, DTLS 1.2, SRTP, TWCC/GCC congestion control, binary SCTP DataChannels (`0x01..0x16`), and Audio RED.
-- **`TailHTTP`** serves the embedded web UI and signaling over HTTP/1.1 with zero external dependencies. In Direct mode, it inspects the first byte on port `7444` to serve both TLS and HTTP, authorizes clients via one-tap host approval or a 6-character code, issues random session cookies, and lets hosts revoke trusted devices at any time.
-- **Zero-relay P2P** carries media directly over UDP. Over Tailscale, sessions ride WireGuard and automatically upgrade media to a direct LAN path when available; Direct mode runs over your LAN or VPN.
-- **Embedded Web UI** requires no install and triggers zero browser certificate warnings, with WebRTC hardware decoding, a 120 fps local cursor, touch gestures, and drag-and-drop file transfer.
-- **Native clients with pinned TLS** cover iOS/iPadOS, Android, Desktop, and Steam Deck.
-
-</details>
-
-<br />
-
-<div align="center">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://tailremote.com/api/size-history.svg?theme=dark" />
-  <source media="(prefers-color-scheme: light)" srcset="https://tailremote.com/api/size-history.svg?theme=light" />
-  <img src="https://tailremote.com/api/size-history.svg?theme=dark" width="900" alt="TailRemote release binary size history chart: signed macOS .dmg, Windows setup.exe, and Linux packages tracked against the 500 KB ceiling across releases" />
-</picture>
-</div>
-
-<br />
-
-- **Custom pure-C11 WebRTC (`TailRTC`) & `TailVision` image quality engine** - Replaces Google's multi-megabyte `libwebrtc` with a tiny pure-C11 stack ([`tailrtc/`](tailrtc/README.md)) supporting hardware HEVC/H.264 video (`VideoToolbox`, NVENC, AMF, QuickSync, VA-API), Opus audio (Apple `AudioToolbox` on macOS, in-tree `TailOpus` on Windows & Linux), congestion control, and data channels, bringing the signed macOS `.dmg` down to **`0.57 MB`**. Above the GPU encoder, `TailVision` runs closed-loop image quality control in pure C11 so text stays sharp and scrolling stays smooth with less bandwidth, even on weak connections. [How TailVision works](https://lewiso.com/writing/tailvision-for-human-eyes)
-- **Zero-framework native hosts** - Built directly on native OS APIs: pure AppKit and `Network.framework` on macOS, pure Win32/Direct2D and Winsock2 on Windows (`0.56 MB` installer), and a pure C11 Wayland Hub with SNI system tray, PipeWire audio, Wayland/portal capture & input, portal clipboard, automatic display wake & sleep inhibit, and Wake-on-LAN on Linux ([linux/README.md](linux/README.md)). No Electron, Qt, WebView, FFmpeg, or bundled runtime DLLs.
-- **One-tap Direct Network approval & single-port `7444` TLS/HTTP** - `TailHTTP` serves both TLS and HTTP on port `7444` with zero external dependencies, offering seamless one-tap approval on the host in parallel with a 6-character code, random session cookies, and instant device revocation. Browsers connect with zero certificate warnings, native clients enforce pinned TLS, and Tailnet sessions automatically upgrade media to a direct LAN path when both devices share a local network.
-- **Built for desktop and touch** - Opens as a frameless desktop app window on macOS and Windows or a native Wayland Hub UI on Linux, complete with a draggable top bar and a 120 fps local cursor; on phones and tablets, adds floating touch controls with long-press right-click and one-handed hold-and-slide drag, OS-aware modifier keys (`⌘ ⌃ ⌥ ⇧` / `Ctrl Win Alt`), **`Maxxing`** / **`Data Saver`** stream modes, and drag-and-drop file transfer (**Downloads**, **Desktop**, **Clipboard**).
-- **Virtual displays & remote unlock** - Creates native HiDPI virtual displays on headless Macs, offers a 1-click signed virtual display driver on Windows, supports native virtual displays on Linux (Hyprland, Sway, GNOME, and KDE Plasma 6), and includes an optional local background helper so you can unlock the Lock Screen (Ctrl+Alt+Del), answer UAC prompts, and control elevated apps like Task Manager remotely.
-- **Built for real-world edge cases** - Bidirectional clipboard and streaming drag-and-drop file transfer directly over P2P with no cloud relay, mixed-DPI multi-monitor coordinate mapping, full CJK IME and cross-OS modifier/keymap support, automatic software H.264 fallback on legacy or GPU-less hosts, and TWCC congestion adaptation with automatic reconnection on lossy Wi-Fi and cellular networks.
-
-### `TailRTC` vs. Google `libwebrtc` Benchmark
-
-Measured on Apple M3 Pro (`macOS 27.2`, `swift test -c release`, commit `55cca6c`) on a high-entropy modern desktop workload (`1440p120 HEVC`, `4K60 HEVC`, and impaired `1440p60`), driving both Google `libwebrtc` and `TailRTC` into the same black-box `libwebrtc` receiver through a seeded UDP network-impairment proxy (full details in [tailrtc/README.md](tailrtc/README.md)):
-
-<div align="center">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-tailrtc-dark.svg" />
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/bench-tailrtc-light.svg" />
-  <img src="docs/assets/bench-tailrtc-dark.svg" width="900" alt="TailRTC vs. Google libwebrtc Release benchmark on Apple M3 Pro: -87% 1440p120 HEVC steady p99 latency (11.7 vs 87.3 ms, 120.3 fps, 0 drops), -84% 4K60 HEVC full p99 (23.9 vs 151.2 ms, 60.0 fps, 0 drops), -92% congestion step p95 latency (126 vs 1,723 ms), 8.2x FPS under 3% loss + 80 ms RTT, and -96% binary footprint (0.49 MB vs 12.1 MiB)" />
-</picture>
-</div>
-
-<details>
-<summary>View exact TailRTC vs. libwebrtc benchmark numbers</summary>
-
-| Workload (Apple M3 Pro, Release) | TailRTC | Google libwebrtc M158 | Delta |
-| --- | ---: | ---: | ---: |
-| 1440p120 HEVC · Steady p99 (120.3 fps, 0 vs 20 drops) | **11.7 ms** | 87.3 ms | **-87%** |
-| 1440p120 HEVC · Full p99 (351/351 vs 341/361 decoded) | **33.4 ms** | 159.8 ms | **-79%** |
-| 4K60 HEVC · Full p99 (60.0 fps, 0 vs 11 drops) | **23.9 ms** | 151.2 ms | **-84%** |
-| 1440p60 Step 20→4→15 Mbps · p95 (139 vs 2,930 drops) | **126 ms** | 1,723 ms | **-92%** |
-| 1440p60 · 3% Loss + 80 ms RTT (0 queue drops) | **39.6 fps** | 4.8 fps | **8.2×** |
-| 79.8 KiB DataChannel Ordered Delivery (SCTP) | **24.9 ms** | 27.0 ms | **-8%** |
-| Binary Footprint (compressed signed `.dmg` vs uncompressed arm64 `WebRTC.framework`) | **0.49 MB** | 12.1 MiB | **-96%** |
-
-</details>
-
-### `TailHTTP` Benchmark (macOS, Windows & Linux)
-
-All three hosts replace third-party HTTP libraries (`FlyingFox 0.27.1` on macOS, `cpp-httplib 0.20.1` on Windows, and `GNU libmicrohttpd 1.0.11` on Linux) with purpose-built RFC 9112 HTTP/1.1 servers (`TailHTTP`, zero external HTTP dependencies) verified against black-box contract tests:
-
-<div align="center">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/bench-tailhttp-dark.svg" />
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/bench-tailhttp-light.svg" />
-  <img src="docs/assets/bench-tailhttp-dark.svg" width="900" alt="TailHTTP 3-OS loopback benchmark: macOS vs FlyingFox 0.27.1 (1,901 MiB/s download, 4.25x faster chunked upload, -97% peak RAM), Windows vs cpp-httplib 0.20.1 (715 MiB/s download, 6.46x faster concurrent API, -89% peak RAM), and Linux vs GNU libmicrohttpd 1.0.11 (3,750 MiB/s download, 325.6k req/s 32-client keep-alive, -57% peak RAM, -90% binary size)" />
-</picture>
-</div>
-
-<details>
-<summary>View exact TailHTTP loopback benchmark numbers (macOS · Windows · Linux)</summary>
-
-| Platform & Baseline | Metric | TailHTTP | Baseline | Delta |
-| --- | --- | ---: | ---: | ---: |
-| **macOS** (M3 Pro, vs. FlyingFox 0.27.1) | 256 MiB Download | **1,901 MiB/s** | 1,163 MiB/s | **1.63×** |
-| **macOS** | 256 MiB Upload | **1,025 MiB/s** | 528 MiB/s | **1.94×** |
-| **macOS** | 64 MiB Chunked Upload | **513 MiB/s** | 121 MiB/s | **4.25×** |
-| **macOS** | 256 MiB Peak RAM | **8.3 MiB** | 267.8 MiB | **-97%** |
-| **macOS** | Stripped Binary | **1.47 MiB** | 2.28 MiB | **-35%** |
-| **Windows** (i9-14900K, vs. cpp-httplib 0.20.1) | 256 MiB Download | **715 MiB/s** | 388 MiB/s | **1.84×** |
-| **Windows** | 256 MiB Upload | **697 MiB/s** | 568 MiB/s | **1.23×** |
-| **Windows** | Concurrent API + 256 MiB | **10.2k req/s** | 1.57k req/s | **6.46×** |
-| **Windows** | 256 MiB Peak RAM | **30.8 MiB** | 283.4 MiB | **-89%** |
-| **Windows** | 32-Client Keep-Alive | **16.8k req/s** | 14.7k req/s | **+15%** |
-| **Linux** (Ryzen 5 4600H, vs. libmicrohttpd 1.0.11) | 256 MiB Download | **3,750 MiB/s** | 3,281 MiB/s | **+14%** |
-| **Linux** | 256 MiB Upload | **2,929 MiB/s** | 2,561 MiB/s | **+14%** |
-| **Linux** | 64 MiB Chunked Upload | **2,189 MiB/s** | 1,791 MiB/s | **+22%** |
-| **Linux** | Concurrent API + 256 MiB | **216.9k req/s** | 181.7k req/s | **+19%** |
-| **Linux** | 32-Client Keep-Alive (p99 0.35 vs 0.43 ms) | **325.6k req/s** | 277.7k req/s | **+17%** |
-| **Linux** | 256 MiB Peak RAM | **2.62 MiB** | 6.14 MiB | **-57%** |
-| **Linux** | Stripped Binary | **26.4 KiB** | 260.2 KiB | **-90%** |
-
-</details>
-
-<br />
-
-## CLI & AI Agents
-
-macOS, Windows, and Linux ship a clean `tailremote` CLI with plain-text output for humans and AI agents (see [SKILL.md](SKILL.md)):
+All hosts ship the `tailremote` CLI with plain-text output (see [SKILL.md](SKILL.md) for agent usage):
 
 ```sh
-tailremote start                                           # Start host silently & print URL (Linux: tailremote up)
-tailremote status                                          # URL, displays, permissions, active sessions & peers
-tailremote wake <peer|mac>                                 # Wake a sleeping peer over LAN or Tailnet relay (macOS / Windows)
-tailremote display add --width 1920 --height 1080 --hidpi  # Create a 2x HiDPI virtual display (macOS)
+tailremote up                                              # Start the Linux host in the foreground
+tailremote status                                          # URL, codecs, encoders, displays, sessions, and pkg=rpm
+tailremote start                                           # Start host silently and print URL (macOS / Windows)
 tailremote stop                                            # Stop host (Linux: systemctl --user stop tailremote-host.service)
+tailremote wake <peer|mac>                                 # Wake a sleeping peer over LAN or Tailnet relay
+tailremote display add --width 1920 --height 1080 --hidpi  # Create a 2x HiDPI virtual display (macOS)
 ```
 
-<details>
-<summary><b>Build from source &amp; development</b></summary>
+## Optional telemetry configuration
 
-<br />
+Create `~/.config/tailremote/telemetry.env` (mode `0600`) with your own endpoints:
+
+```sh
+VLOGS_URL=https://vlogs.example.com/insert/jsonline
+GLITCHTIP_DSN=https://publickey@glitchtip.example.com/1
+APP_ENV=production
+```
+
+Set `TAILREMOTE_NO_TELEMETRY=1` to disable telemetry even if the file exists. Restart the service after changing it, then check local status and Prometheus metrics:
+
+```sh
+tailremote status
+curl -sS -H "X-TailRemote-Local: $(cat ~/.config/tailremote/local.key)" http://127.0.0.1:7442/api/metrics
+```
+
+## Build from source
+
+### Fedora 44 dependencies
+
+```sh
+sudo dnf install cmake ninja-build gcc pkgconf-pkg-config wayland-devel wayland-protocols-devel \
+  libdrm-devel pipewire-devel openssl-devel pam-devel systemd-devel libei-devel rpm-build python3
+```
+
+### Linux build, test, and RPM packaging
+
+```sh
+VER="$(git describe --tags --abbrev=0 | sed 's/^v//')"
+cmake -S linux -B linux/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DTAILREMOTE_VERSION="$VER"
+cmake --build linux/build --parallel
+ctest --test-dir linux/build --output-on-failure
+
+./linux/packaging/rpm/build-rpm.sh \
+  --binary linux/build/tailremote \
+  --version "$VER" \
+  --arch x86_64 \
+  --out-dir dist
+
+sudo dnf install -y "dist/tailremote-${VER}-1.x86_64.rpm"
+systemctl --user daemon-reload
+systemctl --user enable --now tailremote-host.service
+```
+
+### macOS and Windows
 
 ```sh
 # macOS (Swift 5.10+ / Xcode Command Line Tools + CMake)
@@ -256,49 +210,20 @@ open ~/Applications/TailRemote.app
 
 # Windows (CMake 3.24+ / Visual Studio 2022 Build Tools)
 .\windows\build.ps1 -Architecture x64
-
-# Linux (CMake + Ninja + Wayland + PipeWire + OpenSSL)
-cmake -S linux -B linux/build -G Ninja -DCMAKE_BUILD_TYPE=Release
-cmake --build linux/build
 ```
 
-See **[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)** for Apple notarization (`macos/release.sh`), benchmark harness, and E2E test instructions.
+See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) for benchmark harnesses and end-to-end test scripts.
 
-</details>
+## Upstream and license
 
-<br />
+This repository tracks [LewisOrton/tailremote](https://github.com/LewisOrton/tailremote) via a weekly GitHub Actions sync workflow (`.github/workflows/sync-upstream.yml`) that opens pull requests from upstream `main`.
 
-## Philosophy
-
-TailRemote is an **opinionated, open-source** (not open-contribution) project maintained clean-room, so external pull requests and suggested code patches or implementations are not needed or accepted (PRs are closed automatically). What genuinely helps is opening an [Issue](https://github.com/LewisOrton/tailremote/issues) with clear bug reports and reproduction steps, test cases, real-world diagnostics (including `tailremote status`), or feature and design directions.
-
-<br />
-
-## Star History
-
-<div align="center">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://tailremote.com/api/stars.svg?theme=dark" />
-  <source media="(prefers-color-scheme: light)" srcset="https://tailremote.com/api/stars.svg?theme=light" />
-  <img src="https://tailremote.com/api/stars.svg?theme=dark" width="900" alt="TailRemote GitHub Star History chart" />
-</picture>
-</div>
-
-<br />
-
-## Support
-
-If TailRemote replaced a paid remote desktop subscription or saved you a headache, consider supporting ongoing development:
-
-[![Buy Me a Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-Support%20TailRemote-FFDD00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=000000)](https://buymeacoffee.com/lewisorton)
-
----
+Original TailRemote is built by [Lewis Orton](https://lewiso.com/about).
 
 <div align="center">
 
 <sub>
-Licensed under <a href="LICENSE">AGPL-3.0</a> · <a href="SECURITY.md">Security</a> · <a href="THIRD_PARTY_LICENSES.md">Third-Party Licenses</a> · Not affiliated with Tailscale Inc.<br />
-Built by <a href="https://lewiso.com/about">Lewis Orton</a> · <a href="https://x.com/mumblinglewis">X (@mumblinglewis)</a> · <a href="https://buymeacoffee.com/lewisorton">Support</a>
+Licensed under <a href="LICENSE">AGPL-3.0</a> · <a href="SECURITY.md">Security</a> · <a href="THIRD_PARTY_LICENSES.md">Third-Party Licenses</a> · Not affiliated with Tailscale Inc.
 </sub>
 
 </div>

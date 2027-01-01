@@ -26,10 +26,13 @@ typedef struct CUctx_st *CUcontext;
 typedef struct CUstream_st *CUstream;
 typedef struct CUmod_st *CUmodule;
 typedef struct CUfunc_st *CUfunction;
+typedef struct CUgraphicsResource_st *CUgraphicsResource;
+typedef void *CUarray;
 typedef uint64_t CUdeviceptr;
 
 #define CUDA_SUCCESS         0
 #define CUDA_ERROR_NO_DEVICE 100
+#define CU_GRAPHICS_REGISTER_FLAGS_READ_ONLY 0x01U
 
 typedef enum {
     CU_MEMORYTYPE_HOST    = 0x01,
@@ -80,6 +83,20 @@ typedef CUresult (*PFN_cuLaunchKernel)(CUfunction f,
                                        unsigned int blockDimX, unsigned int blockDimY, unsigned int blockDimZ,
                                        unsigned int sharedMemBytes, CUstream hStream,
                                        void **kernelParams, void **extra);
+typedef CUresult (*PFN_cuGraphicsGLRegisterImage)(CUgraphicsResource *pCudaResource,
+                                                  unsigned int image, unsigned int target,
+                                                  unsigned int Flags);
+typedef CUresult (*PFN_cuGraphicsUnregisterResource)(CUgraphicsResource resource);
+typedef CUresult (*PFN_cuGraphicsMapResources)(unsigned int count,
+                                               CUgraphicsResource *resources,
+                                               CUstream hStream);
+typedef CUresult (*PFN_cuGraphicsUnmapResources)(unsigned int count,
+                                                 CUgraphicsResource *resources,
+                                                 CUstream hStream);
+typedef CUresult (*PFN_cuGraphicsSubResourceGetMappedArray)(CUarray *pArray,
+                                                            CUgraphicsResource resource,
+                                                            unsigned int arrayIndex,
+                                                            unsigned int mipLevel);
 
 /* =========================================================================
  * Minimal NVENC API 12.0 ABI (libnvidia-encode.so.1)
@@ -90,8 +107,9 @@ typedef CUresult (*PFN_cuLaunchKernel)(CUfunction f,
 #define NVENCAPI_VERSION (NVENCAPI_MAJOR_VERSION | (NVENCAPI_MINOR_VERSION << 24))
 #define NVENCAPI_STRUCT_VERSION(ver) ((uint32_t)NVENCAPI_VERSION | ((uint32_t)(ver) << 16) | (0x7U << 28))
 
-#define NVENC_INFINITE_GOPLENGTH 0xffffffffU
-#define NV_ENC_LEVEL_AUTOSELECT  0U
+#define NVENC_INFINITE_GOPLENGTH    0xffffffffU
+#define NV_ENC_LEVEL_AUTOSELECT     0U
+#define NV_ENC_LEVEL_AV1_AUTOSELECT 24U
 
 typedef struct _NV_ENC_GUID {
     uint32_t Data1;
@@ -140,6 +158,9 @@ static const NV_ENC_GUID NV_ENC_CODEC_H264_GUID = {
 static const NV_ENC_GUID NV_ENC_CODEC_HEVC_GUID = {
     0x790cdc88, 0x4522, 0x4d7b, { 0x94, 0x25, 0xbd, 0xa9, 0x97, 0x5f, 0x76, 0x03 }
 };
+static const NV_ENC_GUID NV_ENC_CODEC_AV1_GUID = {
+    0x0a352289, 0x0aa7, 0x4759, { 0x86, 0x2d, 0x5d, 0x15, 0xcd, 0x16, 0xd2, 0x54 }
+};
 
 /* Profile GUIDs */
 static const NV_ENC_GUID NV_ENC_H264_PROFILE_BASELINE_GUID = {
@@ -159,6 +180,9 @@ static const NV_ENC_GUID NV_ENC_HEVC_PROFILE_MAIN10_GUID = {
 };
 static const NV_ENC_GUID NV_ENC_HEVC_PROFILE_MAIN_GUID = {
     0xb514c39a, 0xb55b, 0x40fa, { 0x87, 0x8f, 0xf1, 0x25, 0x3b, 0x4d, 0xfd, 0xec }
+};
+static const NV_ENC_GUID NV_ENC_AV1_PROFILE_MAIN_GUID = {
+    0x5f2a39f5, 0xf14e, 0x4f95, { 0x9a, 0x9e, 0xb7, 0x6d, 0x56, 0x8f, 0xcf, 0x97 }
 };
 
 /* Preset GUIDs */
@@ -456,9 +480,51 @@ typedef struct _NV_ENC_CONFIG_HEVC {
     void    *reserved2[64];
 } NV_ENC_CONFIG_HEVC;
 
+typedef struct _NV_ENC_CONFIG_AV1 {
+    uint32_t level;
+    uint32_t tier;
+    uint32_t minPartSize;
+    uint32_t maxPartSize;
+    uint32_t outputAnnexBFormat         : 1;
+    uint32_t enableTimingInfo           : 1;
+    uint32_t enableDecoderModelInfo     : 1;
+    uint32_t enableFrameIdNumbers       : 1;
+    uint32_t disableSeqHdr              : 1;
+    uint32_t repeatSeqHdr               : 1;
+    uint32_t enableIntraRefresh         : 1;
+    uint32_t chromaFormatIDC            : 2;
+    uint32_t enableBitstreamPadding     : 1;
+    uint32_t enableCustomTileConfig     : 1;
+    uint32_t enableFilmGrainParams      : 1;
+    uint32_t inputPixelBitDepthMinus8   : 3;
+    uint32_t pixelBitDepthMinus8        : 3;
+    uint32_t reserved                   : 14;
+    uint32_t idrPeriod;
+    uint32_t intraRefreshPeriod;
+    uint32_t intraRefreshCnt;
+    uint32_t maxNumRefFramesInDPB;
+    uint32_t numTileColumns;
+    uint32_t numTileRows;
+    uint32_t *tileWidths;
+    uint32_t *tileHeights;
+    uint32_t maxTemporalLayersMinus1;
+    uint32_t colorPrimaries;
+    uint32_t transferCharacteristics;
+    uint32_t matrixCoefficients;
+    uint32_t colorRange;
+    uint32_t chromaSamplePosition;
+    uint32_t useBFramesAsRef;
+    void    *filmGrainParams;
+    uint32_t numFwdRefs;
+    uint32_t numBwdRefs;
+    uint32_t reserved1[235];
+    void    *reserved2[62];
+} NV_ENC_CONFIG_AV1;
+
 typedef union _NV_ENC_CODEC_CONFIG {
     NV_ENC_CONFIG_H264 h264Config;
     NV_ENC_CONFIG_HEVC hevcConfig;
+    NV_ENC_CONFIG_AV1  av1Config;
     uint32_t           reserved[320];
 } NV_ENC_CODEC_CONFIG;
 

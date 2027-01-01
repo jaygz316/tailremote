@@ -50,6 +50,16 @@ static bool nvenc_load_libs_ex(nvenc_libs_t *l, bool *out_permanent_unavailable)
     l->cuModuleUnload      = (PFN_cuModuleUnload)dlsym(l->cuda_so, "cuModuleUnload");
     l->cuModuleGetFunction = (PFN_cuModuleGetFunction)dlsym(l->cuda_so, "cuModuleGetFunction");
     l->cuLaunchKernel      = (PFN_cuLaunchKernel)dlsym(l->cuda_so, "cuLaunchKernel");
+    l->cuGraphicsGLRegisterImage =
+        (PFN_cuGraphicsGLRegisterImage)dlsym(l->cuda_so, "cuGraphicsGLRegisterImage");
+    l->cuGraphicsUnregisterResource =
+        (PFN_cuGraphicsUnregisterResource)dlsym(l->cuda_so, "cuGraphicsUnregisterResource");
+    l->cuGraphicsMapResources =
+        (PFN_cuGraphicsMapResources)dlsym(l->cuda_so, "cuGraphicsMapResources");
+    l->cuGraphicsUnmapResources =
+        (PFN_cuGraphicsUnmapResources)dlsym(l->cuda_so, "cuGraphicsUnmapResources");
+    l->cuGraphicsSubResourceGetMappedArray =
+        (PFN_cuGraphicsSubResourceGetMappedArray)dlsym(l->cuda_so, "cuGraphicsSubResourceGetMappedArray");
 
     if (!l->cuInit || !l->cuDeviceGetCount || !l->cuDeviceGet ||
         !l->cuCtxCreate || !l->cuCtxDestroy || !l->cuCtxPushCurrent ||
@@ -135,7 +145,7 @@ bool tr_nvenc_codec_guid_supported(const nvenc_libs_t *l, void *nv_enc, const NV
 }
 
 static bool nvenc_query_codecs(const nvenc_libs_t *l, void *nv_enc,
-                               bool *out_h264, bool *out_hevc) {
+                               bool *out_h264, bool *out_hevc, bool *out_av1) {
     uint32_t count = 0;
     if (l->fn.nvEncGetEncodeGUIDCount(nv_enc, &count) != NV_ENC_SUCCESS) {
         return false;
@@ -143,6 +153,7 @@ static bool nvenc_query_codecs(const nvenc_libs_t *l, void *nv_enc,
     if (count == 0u) {
         *out_h264 = false;
         *out_hevc = false;
+        *out_av1 = false;
         return true;
     }
     if (count > 32u) {
@@ -153,26 +164,29 @@ static bool nvenc_query_codecs(const nvenc_libs_t *l, void *nv_enc,
     if (l->fn.nvEncGetEncodeGUIDs(nv_enc, guids, count, &actual) != NV_ENC_SUCCESS) {
         return false;
     }
-    bool h264 = false, hevc = false;
+    bool h264 = false, hevc = false, av1 = false;
     for (uint32_t i = 0; i < actual; i++) {
         if (guid_eq(&guids[i], &NV_ENC_CODEC_H264_GUID)) h264 = true;
         if (guid_eq(&guids[i], &NV_ENC_CODEC_HEVC_GUID)) hevc = true;
+        if (guid_eq(&guids[i], &NV_ENC_CODEC_AV1_GUID)) av1 = true;
     }
     *out_h264 = h264;
     *out_hevc = hevc;
+    *out_av1 = av1;
     return true;
 }
 
-static bool nvenc_probe_cached(bool *has_h264, bool *has_hevc) {
+static bool nvenc_probe_cached(bool *has_h264, bool *has_hevc, bool *has_av1) {
     static pthread_mutex_t probe_lock = PTHREAD_MUTEX_INITIALIZER;
     static bool probed = false;
     static bool cached_h264 = false;
     static bool cached_hevc = false;
+    static bool cached_av1 = false;
 
     pthread_mutex_lock(&probe_lock);
     bool definitive = probed;
     if (!probed) {
-        bool h264 = false, hevc = false;
+        bool h264 = false, hevc = false, av1 = false;
         nvenc_libs_t libs;
         bool permanent_unavailable = false;
         if (!nvenc_load_libs_ex(&libs, &permanent_unavailable)) {
@@ -201,7 +215,7 @@ static bool nvenc_probe_cached(bool *has_h264, bool *has_hevc) {
 
                     NVENCSTATUS st = libs.fn.nvEncOpenEncodeSessionEx(&sess, &nv_enc);
                     if (st == NV_ENC_SUCCESS && nv_enc) {
-                        definitive = nvenc_query_codecs(&libs, nv_enc, &h264, &hevc);
+                        definitive = nvenc_query_codecs(&libs, nv_enc, &h264, &hevc, &av1);
                         libs.fn.nvEncDestroyEncoder(nv_enc);
                     } else if (st == NV_ENC_ERR_NO_ENCODE_DEVICE ||
                                st == NV_ENC_ERR_UNSUPPORTED_DEVICE ||
@@ -218,36 +232,46 @@ static bool nvenc_probe_cached(bool *has_h264, bool *has_hevc) {
         if (definitive) {
             cached_h264 = h264;
             cached_hevc = hevc;
+            cached_av1 = av1;
             probed = true;
         }
     }
 
     if (has_h264) *has_h264 = definitive ? cached_h264 : false;
     if (has_hevc) *has_hevc = definitive ? cached_hevc : false;
+    if (has_av1) *has_av1 = definitive ? cached_av1 : false;
     pthread_mutex_unlock(&probe_lock);
     return definitive;
 }
 
 bool tr_nvenc_supports_codec(tr_codec_t codec) {
-    bool h264 = false, hevc = false;
-    if (!nvenc_probe_cached(&h264, &hevc)) {
-        return true;
+    bool h264 = false, hevc = false, av1 = false;
+    if (!nvenc_probe_cached(&h264, &hevc, &av1)) {
+        return codec != TR_CODEC_AV1;
     }
+    if (codec == TR_CODEC_AV1) return av1;
     return codec == TR_CODEC_HEVC ? hevc : h264;
 }
 
 bool tr_nvenc_supports_hevc(void) {
     bool hevc = false;
-    return nvenc_probe_cached(NULL, &hevc) && hevc;
+    return nvenc_probe_cached(NULL, &hevc, NULL) && hevc;
 }
 
-bool tr_nvenc_probe(bool *has_h264, bool *has_hevc) {
-    bool h264 = false, hevc = false;
-    if (!nvenc_probe_cached(&h264, &hevc)) {
+bool tr_nvenc_supports_av1(void) {
+    bool av1 = false;
+    return nvenc_probe_cached(NULL, NULL, &av1) && av1;
+}
+
+bool tr_nvenc_probe(bool *has_h264, bool *has_hevc, bool *has_av1) {
+    bool h264 = false, hevc = false, av1 = false;
+    if (!nvenc_probe_cached(&h264, &hevc, &av1)) {
         h264 = false;
         hevc = false;
+        av1 = false;
     }
     if (has_h264) *has_h264 = h264;
     if (has_hevc) *has_hevc = hevc;
-    return h264 || hevc;
+    if (has_av1) *has_av1 = av1;
+    return h264 || hevc || av1;
 }

@@ -18,8 +18,10 @@ extern int tr_nvenc_set_bitrate(void *ctx, uint32_t bitrate_bps);
 extern const char *tr_nvenc_backend_name(const void *ctx);
 extern void tr_nvenc_destroy(void *ctx);
 extern bool tr_nvenc_supports_hevc(void);
+extern bool tr_nvenc_supports_av1(void);
 extern bool tr_nvenc_supports_codec(tr_codec_t codec);
-extern bool tr_nvenc_probe(bool *has_h264, bool *has_hevc);
+extern bool tr_nvenc_supports_dmabuf(tr_codec_t codec, bool hdr);
+extern bool tr_nvenc_probe(bool *has_h264, bool *has_hevc, bool *has_av1);
 
 #ifdef TAILREMOTE_HAS_VAAPI
 /* VA-API backend entrypoints */
@@ -89,6 +91,7 @@ static const tr_encoder_ops_t *const k_backends[] = {
 };
 
 static atomic_bool g_hevc_runtime_disabled = false;
+static atomic_bool g_av1_runtime_disabled = false;
 
 struct tr_encoder {
     const tr_encoder_ops_t *ops;
@@ -118,7 +121,8 @@ static bool try_fallback_backend(tr_encoder_t *enc) {
         }
     }
 
-    if (enc->cfg.codec == TR_CODEC_HEVC && !enc->cfg.hdr) {
+    if ((enc->cfg.codec == TR_CODEC_HEVC || enc->cfg.codec == TR_CODEC_AV1) && !enc->cfg.hdr) {
+        tr_codec_t prev_codec = enc->cfg.codec;
         tr_encoder_cfg_t h264_cfg = enc->cfg;
         h264_cfg.codec = TR_CODEC_H264;
         for (size_t i = enc->backend_idx + 1; i < count; i++) {
@@ -130,7 +134,8 @@ static bool try_fallback_backend(tr_encoder_t *enc) {
                 enc->backend_idx = i;
                 enc->cfg = h264_cfg;
                 enc->consecutive_shm_failures = 0;
-                atomic_store(&g_hevc_runtime_disabled, true);
+                if (prev_codec == TR_CODEC_AV1) atomic_store(&g_av1_runtime_disabled, true);
+                else atomic_store(&g_hevc_runtime_disabled, true);
                 return true;
             }
         }
@@ -241,6 +246,13 @@ static void probe_hdr10(void) {
     tr_encoder_destroy(enc);
 }
 
+bool tr_encoder_supports_av1(void) {
+    if (atomic_load(&g_av1_runtime_disabled)) {
+        return false;
+    }
+    return tr_nvenc_supports_av1();
+}
+
 bool tr_encoder_supports_hdr10(void) {
     pthread_once(&hdr_probe_once, probe_hdr10);
     return hdr10_supported;
@@ -251,6 +263,9 @@ bool tr_encoder_supports_dmabuf(tr_codec_t codec, bool hdr) {
         return false;
     }
     if (tr_nvenc_supports_codec(codec)) {
+        return tr_nvenc_supports_dmabuf(codec, hdr);
+    }
+    if (codec == TR_CODEC_AV1) {
         return false;
     }
 #ifdef TAILREMOTE_HAS_VAAPI
@@ -267,9 +282,12 @@ void tr_encoder_probe(tr_encoder_probe_t *out) {
     memset(out, 0, sizeof(*out));
     out->backend = "none";
 
-    if (tr_nvenc_probe(&out->h264, &out->hevc)) {
+    if (tr_nvenc_probe(&out->h264, &out->hevc, &out->av1)) {
         if (atomic_load(&g_hevc_runtime_disabled)) {
             out->hevc = false;
+        }
+        if (atomic_load(&g_av1_runtime_disabled)) {
+            out->av1 = false;
         }
         out->backend = "nvenc";
         return;

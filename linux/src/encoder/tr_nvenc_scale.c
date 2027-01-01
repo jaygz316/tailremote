@@ -192,6 +192,39 @@ static bool ensure_scale_kernel(tr_nvenc_ctx_t *enc) {
     return true;
 }
 
+int tr_nvenc_scale_gpu_device(tr_nvenc_ctx_t *enc, uint32_t src_w, uint32_t src_h) {
+    if (!ensure_scale_kernel(enc) || !enc->cu_src_buf) {
+        return -1;
+    }
+
+    uint64_t src_ptr = (uint64_t)enc->cu_src_buf;
+    uint32_t spitch  = (uint32_t)enc->cu_src_pitch;
+    uint32_t sw      = src_w;
+    uint32_t sh      = src_h;
+    uint64_t dst_ptr = (uint64_t)enc->cu_buf;
+    uint32_t dpitch  = (uint32_t)enc->cu_pitch;
+    uint32_t dw      = enc->width;
+    uint32_t dh      = enc->height;
+
+    void *params[] = {
+        &src_ptr, &spitch, &sw, &sh,
+        &dst_ptr, &dpitch, &dw, &dh,
+    };
+
+    unsigned int grid_x = (dw + 15U) / 16U;
+    unsigned int grid_y = (dh + 15U) / 16U;
+    CUresult rc = enc->libs.cuLaunchKernel(enc->scale_fn,
+                                           grid_x, grid_y, 1U,
+                                           16U, 16U, 1U,
+                                           0U, NULL, params, NULL);
+    if (rc != CUDA_SUCCESS) {
+        fprintf(stderr, "[nvenc] cuLaunchKernel(scale) failed: %d\n", (int)rc);
+        enc->scale_ptx_failed = true;
+        return -1;
+    }
+    return 0;
+}
+
 int tr_nvenc_scale_gpu(tr_nvenc_ctx_t *enc, const tr_frame_t *frame, size_t src_pitch) {
     if (!ensure_scale_kernel(enc)) {
         return -1;
@@ -229,31 +262,5 @@ int tr_nvenc_scale_gpu(tr_nvenc_ctx_t *enc, const tr_frame_t *frame, size_t src_
     if (rc != CUDA_SUCCESS) {
         return -1;
     }
-
-    uint64_t src_ptr = (uint64_t)enc->cu_src_buf;
-    uint32_t spitch  = (uint32_t)enc->cu_src_pitch;
-    uint32_t sw      = frame->width;
-    uint32_t sh      = frame->height;
-    uint64_t dst_ptr = (uint64_t)enc->cu_buf;
-    uint32_t dpitch  = (uint32_t)enc->cu_pitch;
-    uint32_t dw      = enc->width;
-    uint32_t dh      = enc->height;
-
-    void *params[] = {
-        &src_ptr, &spitch, &sw, &sh,
-        &dst_ptr, &dpitch, &dw, &dh,
-    };
-
-    unsigned int grid_x = (dw + 15U) / 16U;
-    unsigned int grid_y = (dh + 15U) / 16U;
-    rc = enc->libs.cuLaunchKernel(enc->scale_fn,
-                                  grid_x, grid_y, 1U,
-                                  16U, 16U, 1U,
-                                  0U, NULL, params, NULL);
-    if (rc != CUDA_SUCCESS) {
-        fprintf(stderr, "[nvenc] cuLaunchKernel(scale) failed: %d\n", (int)rc);
-        enc->scale_ptx_failed = true;
-        return -1;
-    }
-    return 0;
+    return tr_nvenc_scale_gpu_device(enc, frame->width, frame->height);
 }

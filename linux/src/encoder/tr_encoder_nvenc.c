@@ -1,4 +1,5 @@
 #include "tr_encoder_nvenc_internal.h"
+#include "tr_nvenc_dmabuf.h"
 #include "tr_capture_refresh.h"
 #include "tr_hdr10.h"
 static double mono_ms(void) {
@@ -68,6 +69,8 @@ void tr_nvenc_destroy(void *ctx_ptr) {
     }
 
     tr_nvenc_scale_destroy(enc);
+    tr_nvenc_dmabuf_destroy(enc->dmabuf, &enc->libs);
+    enc->dmabuf = NULL;
 
     if (enc->cu_buf) {
         enc->libs.cuMemFree(enc->cu_buf);
@@ -112,6 +115,7 @@ void *tr_nvenc_create(const tr_encoder_cfg_t *cfg, tr_packet_cb on_pkt, void *us
     enc->userdata    = userdata;
     enc->first_frame = true;
     snprintf(enc->backend_tag, sizeof(enc->backend_tag), "%s",
+             cfg->codec == TR_CODEC_AV1 ? "nvenc_av1" :
              cfg->codec == TR_CODEC_HEVC ? "nvenc_hevc" : "nvenc_h264");
 
     if (!tr_nvenc_load_libs(&enc->libs)) {
@@ -160,9 +164,11 @@ void *tr_nvenc_create(const tr_encoder_cfg_t *cfg, tr_packet_cb on_pkt, void *us
         return NULL;
     }
 
-    NV_ENC_GUID codec_guid = (cfg->codec == TR_CODEC_HEVC)
-        ? NV_ENC_CODEC_HEVC_GUID
-        : NV_ENC_CODEC_H264_GUID;
+    NV_ENC_GUID codec_guid = (cfg->codec == TR_CODEC_AV1)
+        ? NV_ENC_CODEC_AV1_GUID
+        : (cfg->codec == TR_CODEC_HEVC)
+            ? NV_ENC_CODEC_HEVC_GUID
+            : NV_ENC_CODEC_H264_GUID;
 
     if (!tr_nvenc_codec_guid_supported(&enc->libs, enc->nv_enc, &codec_guid)) {
         fprintf(stderr, "[nvenc] requested codec (%s) not supported by GPU\n", enc->backend_tag);
@@ -210,7 +216,23 @@ void *tr_nvenc_create(const tr_encoder_cfg_t *cfg, tr_packet_cb on_pkt, void *us
     enc->enc_cfg.rcParams.multiPass             = NV_ENC_MULTI_PASS_DISABLED;
     enc->enc_cfg.rcParams.lowDelayKeyFrameScale = 1;
 
-    if (cfg->codec == TR_CODEC_HEVC) {
+    if (cfg->codec == TR_CODEC_AV1) {
+        enc->enc_cfg.profileGUID = NV_ENC_AV1_PROFILE_MAIN_GUID;
+        NV_ENC_CONFIG_AV1 *av1 = &enc->enc_cfg.encodeCodecConfig.av1Config;
+        av1->level                    = NV_ENC_LEVEL_AV1_AUTOSELECT;
+        av1->tier                     = 0;
+        av1->outputAnnexBFormat       = 0; /* raw OBU stream with size fields for RTP packetizer */
+        av1->disableSeqHdr            = 0;
+        av1->repeatSeqHdr             = 1;
+        av1->chromaFormatIDC          = 1; /* YUV 4:2:0 */
+        av1->inputPixelBitDepthMinus8 = 0;
+        av1->pixelBitDepthMinus8      = 0;
+        av1->idrPeriod                = NVENC_INFINITE_GOPLENGTH;
+        av1->colorPrimaries           = 1; /* BT.709 */
+        av1->transferCharacteristics  = 13; /* sRGB */
+        av1->matrixCoefficients       = 1; /* BT.709 */
+        av1->colorRange               = 0;
+    } else if (cfg->codec == TR_CODEC_HEVC) {
         enc->enc_cfg.profileGUID = cfg->hdr ? NV_ENC_HEVC_PROFILE_MAIN10_GUID : NV_ENC_HEVC_PROFILE_MAIN_GUID;
         NV_ENC_CONFIG_HEVC *hevc = &enc->enc_cfg.encodeCodecConfig.hevcConfig;
         hevc->level               = NV_ENC_LEVEL_AUTOSELECT;
@@ -314,6 +336,8 @@ void *tr_nvenc_create(const tr_encoder_cfg_t *cfg, tr_packet_cb on_pkt, void *us
         enc->scale_buf_size = (size_t)enc->width * enc->height * 3U;
         enc->scale_buf = malloc(enc->scale_buf_size);
         if (!enc->scale_buf) { tr_nvenc_destroy(enc); return NULL; }
+    } else {
+        enc->dmabuf = tr_nvenc_dmabuf_create(&enc->libs, enc->width, enc->height);
     }
     /* Pop CUDA context from creating thread */
     CUcontext popped = NULL;
@@ -382,8 +406,12 @@ static NVENCSTATUS reconfigure(tr_nvenc_ctx_t *enc, uint32_t fps, uint32_t bitra
 
 int tr_nvenc_encode(void *ctx_ptr, const tr_frame_t *frame, bool force_idr) {
     tr_nvenc_ctx_t *enc = (tr_nvenc_ctx_t *)ctx_ptr;
-    if (!enc || !frame || frame->is_dmabuf || !frame->shm_data ||
-        frame->width == 0 || frame->height == 0) {
+    if (!enc || !frame || frame->width == 0 || frame->height == 0) {
+        return -1;
+    }
+    if (frame->is_dmabuf) {
+        if (!enc->dmabuf || enc->hdr) return -1;
+    } else if (!frame->shm_data) {
         return -1;
     }
 
@@ -397,10 +425,14 @@ int tr_nvenc_encode(void *ctx_ptr, const tr_frame_t *frame, bool force_idr) {
     NV_ENC_INPUT_PTR mapped_input = NULL;
     bool bs_locked = false;
 
-    NV_ENC_BUFFER_FORMAT want_fmt = enc->hdr ? NV_ENC_BUFFER_FORMAT_YUV420_10BIT : (frame->drm_format == TR_DRM_FORMAT_ABGR8888 ||
-                                     frame->drm_format == TR_DRM_FORMAT_XBGR8888)
-        ? NV_ENC_BUFFER_FORMAT_ABGR
-        : NV_ENC_BUFFER_FORMAT_ARGB;
+    NV_ENC_BUFFER_FORMAT want_fmt = enc->hdr
+        ? NV_ENC_BUFFER_FORMAT_YUV420_10BIT
+        : (frame->is_dmabuf
+               ? NV_ENC_BUFFER_FORMAT_ABGR /* GL_RGBA8 blit outputs [R,G,B,A] */
+               : ((frame->drm_format == TR_DRM_FORMAT_ABGR8888 ||
+                   frame->drm_format == TR_DRM_FORMAT_XBGR8888)
+                      ? NV_ENC_BUFFER_FORMAT_ABGR
+                      : NV_ENC_BUFFER_FORMAT_ARGB));
 
     if (want_fmt != enc->buf_fmt) {
         if (register_cuda_input(enc, want_fmt) != 0) {
@@ -410,7 +442,7 @@ int tr_nvenc_encode(void *ctx_ptr, const tr_frame_t *frame, bool force_idr) {
 
     double t0 = mono_ms();
 
-    if (enc->codec == TR_CODEC_HEVC && !enc->hdr) {
+    if (enc->codec != TR_CODEC_H264 && !enc->hdr) {
         uint32_t fps = force_idr ? enc->fps : tr_refresh_fps(frame->settle_step, enc->fps);
         if (fps != enc->init_params.frameRateNum) reconfigure(enc, fps, enc->bitrate_bps);
     }
@@ -418,7 +450,12 @@ int tr_nvenc_encode(void *ctx_ptr, const tr_frame_t *frame, bool force_idr) {
     const uint8_t *upload_ptr = frame->shm_data;
     size_t upload_pitch = frame->stride ? (size_t)frame->stride : (size_t)frame->width * 4U;
     bool gpu_scaled = false;
-    if (enc->hdr) {
+    if (frame->is_dmabuf) {
+        if (tr_nvenc_dmabuf_upload(enc, frame) != 0) {
+            goto done;
+        }
+        gpu_scaled = true;
+    } else if (enc->hdr) {
         if (!frame->hdr || !tr_hdr10_to_p010(frame, enc->width, enc->height,
             enc->scale_buf, enc->width * 2U,
             enc->scale_buf + (size_t)enc->width * enc->height * 2U, enc->width * 2U)) goto done;

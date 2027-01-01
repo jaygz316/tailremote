@@ -13,6 +13,7 @@ extern "C" {
 typedef enum {
     TR_CODEC_H264 = 0,
     TR_CODEC_HEVC = 1,
+    TR_CODEC_AV1  = 2,
 } tr_codec_t;
 
 typedef struct {
@@ -55,8 +56,9 @@ const char *tr_encoder_backend_name(const tr_encoder_t *enc);
 /* Active codec currently produced by the encoder instance. */
 tr_codec_t tr_encoder_codec(const tr_encoder_t *enc);
 
-/* Probe whether a hardware HEVC encoder is available on this machine. */
+/* Probe whether a hardware HEVC/AV1 encoder is available on this machine. */
 bool tr_encoder_supports_hevc(void);
+bool tr_encoder_supports_av1(void);
 bool tr_encoder_supports_hdr10(void);
 bool tr_encoder_supports_dmabuf(tr_codec_t codec, bool hdr);
 
@@ -64,6 +66,7 @@ typedef struct {
     const char *backend; /* "nvenc", "vaapi", "sw_h264", or "none" */
     bool h264;
     bool hevc;
+    bool av1;
     char vendor[64];
 } tr_encoder_probe_t;
 

@@ -33,6 +33,11 @@ typedef struct {
     PFN_cuModuleUnload      cuModuleUnload;
     PFN_cuModuleGetFunction cuModuleGetFunction;
     PFN_cuLaunchKernel      cuLaunchKernel;
+    PFN_cuGraphicsGLRegisterImage          cuGraphicsGLRegisterImage;
+    PFN_cuGraphicsUnregisterResource       cuGraphicsUnregisterResource;
+    PFN_cuGraphicsMapResources             cuGraphicsMapResources;
+    PFN_cuGraphicsUnmapResources           cuGraphicsUnmapResources;
+    PFN_cuGraphicsSubResourceGetMappedArray cuGraphicsSubResourceGetMappedArray;
 
     PFN_NvEncodeAPIGetMaxSupportedVersion getMaxSupportedVersion;
     PFN_NvEncodeAPICreateInstance         createInstance;
@@ -70,6 +75,7 @@ typedef struct tr_nvenc_ctx {
     size_t                cu_src_pitch;
     uint32_t              cu_src_w;
     uint32_t              cu_src_h;
+    struct tr_nvenc_dmabuf *dmabuf;
 
     uint32_t     frame_idx;
     bool         first_frame;
@@ -81,5 +87,7 @@ typedef struct tr_nvenc_ctx {
 bool tr_nvenc_load_libs(nvenc_libs_t *l);
 void tr_nvenc_unload_libs(nvenc_libs_t *l);
 bool tr_nvenc_codec_guid_supported(const nvenc_libs_t *l, void *nv_enc, const NV_ENC_GUID *target);
+bool tr_nvenc_supports_codec(tr_codec_t codec);
 int tr_nvenc_scale_gpu(tr_nvenc_ctx_t *enc, const tr_frame_t *frame, size_t src_pitch);
+int tr_nvenc_scale_gpu_device(tr_nvenc_ctx_t *enc, uint32_t src_w, uint32_t src_h);
 void tr_nvenc_scale_destroy(tr_nvenc_ctx_t *enc);

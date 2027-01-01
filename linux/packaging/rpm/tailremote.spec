@@ -20,14 +20,20 @@ Recommends:     libva
 Recommends:     xdg-desktop-portal
 Recommends:     wl-clipboard
 Recommends:     (x264-libs or openh264)
+Recommends:     mesa-libgbm
+Recommends:     libglvnd-egl
+Recommends:     (libglvnd-opengl or libglvnd-glx)
+Recommends:     pam-libs
 %ifarch x86_64
-Recommends:     intel-media-driver
+Recommends:     (intel-media-driver or libva-intel-media-driver)
 Suggests:       mesa-va-drivers-freeworld
 Suggests:       mesa-va-drivers
 %endif
 
 Suggests:       tailscale
 Suggests:       libnotify
+Suggests:       libkscreen
+Suggests:       xorg-x11-drv-nvidia-cuda-libs
 
 %description
 Pure-C11 remote desktop host for Wayland (GNOME, KDE, Hyprland, Sway, Omarchy)
@@ -43,11 +49,11 @@ if [ -f %{tr_license_dir}/THIRD_PARTY_LICENSES.md ]; then
 fi
 
 %post
-if command -v update-desktop-database >/dev/null 2>&1; then
-    update-desktop-database -q /usr/share/applications || :
+if [ -x /usr/bin/firewall-cmd ]; then
+    firewall-cmd --reload --quiet || :
 fi
-if command -v gtk-update-icon-cache >/dev/null 2>&1; then
-    gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || :
+if [ -x /usr/lib/systemd/systemd-update-helper ]; then
+    /usr/lib/systemd/systemd-update-helper install-user-units tailremote-host.service || :
 fi
 if [ "$1" -eq 1 ]; then
     printf '==> Enable the user service with: systemctl --user enable --now tailremote-host.service\n'
@@ -55,12 +61,17 @@ elif [ "$1" -ge 2 ]; then
     printf '==> Reload and restart the user service with: systemctl --user daemon-reload && systemctl --user restart tailremote-host.service\n'
 fi
 
-%postun
-if command -v update-desktop-database >/dev/null 2>&1; then
-    update-desktop-database -q /usr/share/applications || :
+%preun
+if [ "$1" -eq 0 ] && [ -x /usr/lib/systemd/systemd-update-helper ]; then
+    /usr/lib/systemd/systemd-update-helper remove-user-units tailremote-host.service || :
 fi
-if command -v gtk-update-icon-cache >/dev/null 2>&1; then
-    gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor || :
+
+%postun
+if [ -x /usr/bin/firewall-cmd ]; then
+    firewall-cmd --reload --quiet || :
+fi
+if [ "$1" -ge 1 ] && [ -x /usr/lib/systemd/systemd-update-helper ]; then
+    /usr/lib/systemd/systemd-update-helper mark-restart-user-units tailremote-host.service || :
 fi
 
 %files

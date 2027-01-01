@@ -333,6 +333,19 @@ const char *tr_update_platform_key_at(const char *root_dir) {
         return NULL;
     }
 
+    /* Check modern Fedora/RHEL /usr/lib/sysimage/rpm first so dpkg installed on Fedora doesn't shadow RPM. */
+    char sysimage_rpm[512];
+    int sn = snprintf(sysimage_rpm, sizeof(sysimage_rpm), "%s/usr/lib/sysimage/rpm/rpmdb.sqlite", prefix);
+    if (sn > 0 && (size_t)sn < sizeof(sysimage_rpm) && access(sysimage_rpm, R_OK) == 0) {
+#if defined(__aarch64__) || defined(__arm64__)
+        return "linux-rpm-aarch64";
+#elif defined(__x86_64__) || defined(__amd64__)
+        return "linux-rpm-x86_64";
+#else
+        return NULL;
+#endif
+    }
+
     bool has_dpkg = (access(dpkg_path, R_OK) == 0);
     bool has_pacman = (access(pacman_path, F_OK) == 0);
     if (has_dpkg && !has_pacman) {
@@ -480,6 +493,9 @@ bool tr_update_parse_manifest_for_platform(const char *json, size_t json_len,
     const char *rel_url = tr_jv_str(tr_jv_get(root, "releaseUrl"), NULL);
     if (rel_url && tr_update_is_safe_url(rel_url)) {
         snprintf(out->release_url, sizeof(out->release_url), "%s", rel_url);
+    } else if (is_rpm_platform(platform_key)) {
+        snprintf(out->release_url, sizeof(out->release_url),
+                 "https://github.com/jaygz316/tailremote/releases/tag/v%s", norm_ver);
     } else {
         snprintf(out->release_url, sizeof(out->release_url),
                  "https://github.com/LewisOrton/tailremote/releases/tag/v%s", norm_ver);
@@ -548,9 +564,14 @@ bool tr_update_format_command_for_platform(const char *latest_version, const cha
                  norm_ver, norm_ver, deb_arch);
     } else if (is_rpm) {
         const char *rpm_arch = strcmp(plat, "linux-rpm-aarch64") == 0 ? "aarch64" : "x86_64";
+        char rpm_ver[64];
+        snprintf(rpm_ver, sizeof(rpm_ver), "%s", norm_ver);
+        for (char *p = rpm_ver; *p; ++p) {
+            if (*p == '-') *p = '~';
+        }
         snprintf(url_buf, sizeof(url_buf),
                  "https://github.com/jaygz316/tailremote/releases/download/v%s/tailremote-%s-1.%s.rpm",
-                 norm_ver, norm_ver, rpm_arch);
+                 norm_ver, rpm_ver, rpm_arch);
     } else {
         snprintf(url_buf, sizeof(url_buf),
                  "https://github.com/LewisOrton/tailremote/releases/download/v%s/tailremote-%s-1-x86_64.pkg.tar.zst",
@@ -572,16 +593,24 @@ bool tr_update_format_command_for_platform(const char *latest_version, const cha
                      norm_ver, deb_arch, url_buf, sha_norm);
     } else if (is_rpm) {
         const char *rpm_arch = strcmp(plat, "linux-rpm-aarch64") == 0 ? "aarch64" : "x86_64";
+        char rpm_ver[64];
+        snprintf(rpm_ver, sizeof(rpm_ver), "%s", norm_ver);
+        for (char *p = rpm_ver; *p; ++p) {
+            if (*p == '-') *p = '~';
+        }
         n = snprintf(out, cap,
                      "d=$(mktemp -d) && (trap 'rm -rf \"$d\"' EXIT; "
                      "f=\"$d/tailremote-%s-1.%s.rpm\"; curl -fsSL -o \"$f\" '%s' && "
                      "printf '%%s  %%s\\n' '%s' \"$f\" | sha256sum -c - && "
-                     "(command -v dnf >/dev/null 2>&1 && sudo dnf install -y \"$f\" || sudo rpm -Uvh \"$f\") && "
+                     "if [ -f /run/ostree-booted ] && command -v rpm-ostree >/dev/null 2>&1; then "
+                     "sudo rpm-ostree install --idempotent --apply-live \"$f\"; "
+                     "elif command -v dnf >/dev/null 2>&1; then sudo dnf install -y \"$f\"; "
+                     "else sudo rpm -Uvh \"$f\"; fi && "
                      "systemctl --user daemon-reload && "
                      "(! systemctl --user is-enabled --quiet tailremote-host.service || "
                      "systemctl --user reenable tailremote-host.service) && "
                      "systemctl --user restart tailremote-host.service)",
-                     norm_ver, rpm_arch, url_buf, sha_norm);
+                     rpm_ver, rpm_arch, url_buf, sha_norm);
     } else {
         n = snprintf(out, cap,
                      "d=$(mktemp -d) && (trap 'rm -rf \"$d\"' EXIT; "
@@ -621,7 +650,8 @@ bool tr_update_build_terminal_argv(const char *term, const char *cmd, const char
                strcmp(term, "konsole") == 0 || strcmp(term, "xterm") == 0) {
         argv_out[argc++] = term;
         argv_out[argc++] = "-e";
-    } else if (strcmp(term, "kitty") == 0 || strcmp(term, "gnome-terminal") == 0) {
+    } else if (strcmp(term, "kitty") == 0 || strcmp(term, "ptyxis") == 0 ||
+               strcmp(term, "kgx") == 0 || strcmp(term, "gnome-terminal") == 0) {
         argv_out[argc++] = term;
         argv_out[argc++] = "--";
     } else if (strcmp(term, "wezterm") == 0) {
@@ -643,12 +673,12 @@ bool tr_update_build_terminal_argv(const char *term, const char *cmd, const char
 
 bool tr_update_launch_terminal_for_platform(const char *latest_version, const char *pkg_url,
                                             const char *sha256, const char *platform_key) {
-    char cmd[1024];
+    char cmd[1280];
     if (!tr_update_format_command_for_platform(latest_version, pkg_url, sha256, platform_key,
                                                cmd, sizeof(cmd))) {
         return false;
     }
-    char script[1152];
+    char script[1408];
     int sn = snprintf(script, sizeof(script),
                       "%s || { echo ''; read -rp 'Press Enter to close...'; }",
                       cmd);
@@ -662,6 +692,8 @@ bool tr_update_launch_terminal_for_platform(const char *latest_version, const ch
         "kitty",
         "foot",
         "wezterm",
+        "ptyxis",
+        "kgx",
         "gnome-terminal",
         "konsole",
         "xfce4-terminal",

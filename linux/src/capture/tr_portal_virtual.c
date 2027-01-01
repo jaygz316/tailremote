@@ -259,11 +259,11 @@ static void probe_kwin_version(int *major_out, int *minor_out) {
         char *buf = NULL;
         size_t len = 0;
         int ec = -1;
-        if (tr_proc_capture(argv, 1500, 4096, true, &buf, &len, &ec) == 0 && buf) {
-            (void)tr_portal_parse_version(buf, &g_kwin_major, &g_kwin_minor);
+        if (tr_proc_capture(argv, 1500, 4096, true, &buf, &len, &ec) == 0 && buf &&
+            tr_portal_parse_version(buf, &g_kwin_major, &g_kwin_minor)) {
+            g_kwin_ver_probed = true;
         }
         free(buf);
-        g_kwin_ver_probed = true;
     }
     *major_out = g_kwin_major;
     *minor_out = g_kwin_minor;

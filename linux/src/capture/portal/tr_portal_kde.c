@@ -203,6 +203,10 @@ bool tr_kde_pull_windows_to_display(const char *display_id, const char *mode) {
     sd_bus *bus = NULL;
     bool ok = false;
     if (sd_bus_open_user(&bus) >= 0 && bus) {
+        /* Clear any stale registration left by an earlier crash/timeout. */
+        (void)sd_bus_call_method(bus, "org.kde.KWin", "/Scripting",
+                                 "org.kde.kwin.Scripting", "unloadScript",
+                                 NULL, NULL, "s", "tailremote_pull");
         sd_bus_message *reply = NULL;
         int script_id = -1;
         int r = sd_bus_call_method(bus, "org.kde.KWin", "/Scripting",
@@ -213,7 +217,12 @@ bool tr_kde_pull_windows_to_display(const char *display_id, const char *mode) {
         }
         sd_bus_message_unref(reply);
         if (r >= 0 && script_id >= 0) {
-            if (sd_bus_call_method(bus, "org.kde.KWin", "/Scripting",
+            char obj_path[64];
+            snprintf(obj_path, sizeof(obj_path), "/Scripting/Script%d", script_id);
+            if (sd_bus_call_method(bus, "org.kde.KWin", obj_path,
+                                   "org.kde.kwin.Script", "run",
+                                   NULL, NULL, "") >= 0 ||
+                sd_bus_call_method(bus, "org.kde.KWin", "/Scripting",
                                    "org.kde.kwin.Scripting", "start",
                                    NULL, NULL, "") >= 0) {
                 ok = true;

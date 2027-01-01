@@ -519,6 +519,9 @@ static tr_portal_session_t *portal_session_open_impl(bool show_cursor, bool virt
     }
     if (tr_portal_is_kde_desktop() && tr_portal_session_is_locked()) {
         fprintf(stderr, "[portal] session locked; deferring portal start\n");
+        if (startup) {
+            snprintf(startup->error, sizeof(startup->error), "Desktop session is locked");
+        }
         sd_bus_unref(bus);
         return NULL;
     }

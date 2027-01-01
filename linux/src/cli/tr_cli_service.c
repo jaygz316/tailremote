@@ -397,7 +397,7 @@ int tr_cli_cmd_update(int argc, char **argv) {
                  "Automatic update unavailable. Download v%s from %s",
                  info.latest,
                  info.release_url[0] ? info.release_url
-                                     : "https://github.com/LewisOrton/tailremote/releases");
+                                     : "https://github.com/jaygz316/tailremote/releases");
         return tr_cli_fail(msg);
     }
 

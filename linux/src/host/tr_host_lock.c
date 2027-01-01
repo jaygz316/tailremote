@@ -148,17 +148,28 @@ void tr_host_lock_stop(tr_host_t *host) {
 
 #ifdef TAILREMOTE_HAS_SDBUS
 static bool session_blocks_capture_on_lock(void) {
+    static const char *const k_owners[] = {
+        "org.gnome.Mutter.RemoteDesktop",
+        "org.freedesktop.impl.portal.desktop.kde",
+        "org.kde.KWin",
+    };
     sd_bus *user_bus = NULL;
-    sd_bus_message *reply = NULL;
-    int owned = 0;
     if (sd_bus_open_user(&user_bus) < 0) return false;
-    int r = sd_bus_call_method(user_bus, "org.freedesktop.DBus", "/org/freedesktop/DBus",
-        "org.freedesktop.DBus", "NameHasOwner", NULL, &reply, "s",
-        "org.gnome.Mutter.RemoteDesktop");
-    if (r >= 0) (void)sd_bus_message_read(reply, "b", &owned);
-    sd_bus_message_unref(reply);
+    bool blocked = false;
+    for (size_t i = 0; i < sizeof(k_owners) / sizeof(k_owners[0]); ++i) {
+        sd_bus_message *reply = NULL;
+        int owned = 0;
+        int r = sd_bus_call_method(user_bus, "org.freedesktop.DBus", "/org/freedesktop/DBus",
+            "org.freedesktop.DBus", "NameHasOwner", NULL, &reply, "s", k_owners[i]);
+        if (r >= 0) (void)sd_bus_message_read(reply, "b", &owned);
+        sd_bus_message_unref(reply);
+        if (owned != 0) {
+            blocked = true;
+            break;
+        }
+    }
     sd_bus_flush_close_unref(user_bus);
-    return owned != 0;
+    return blocked;
 }
 #endif
 

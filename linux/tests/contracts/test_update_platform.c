@@ -138,6 +138,24 @@ static void test_platform_key_roots(void) {
 #else
     PCHECK(rpm_key == NULL);
 #endif
+    /* RPM via /usr/lib/sysimage/rpm takes precedence even if dpkg status also exists. */
+    mkdir_p_two(root, "dpkg");
+    write_file_mode(dpkg_status, "Package: base-files\n", 0644);
+    rpm_key = tr_update_platform_key_at(root);
+#if defined(__aarch64__) || defined(__arm64__)
+    PCHECK(rpm_key && strcmp(rpm_key, "linux-rpm-aarch64") == 0);
+#elif defined(__x86_64__) || defined(__amd64__)
+    PCHECK(rpm_key && strcmp(rpm_key, "linux-rpm-x86_64") == 0);
+#else
+    PCHECK(rpm_key == NULL);
+#endif
+    PCHECK(unlink(dpkg_status) == 0);
+    snprintf(p, sizeof(p), "%s/var/lib/dpkg", root);
+    (void)rmdir(p);
+    snprintf(p, sizeof(p), "%s/var/lib", root);
+    (void)rmdir(p);
+    snprintf(p, sizeof(p), "%s/var", root);
+    (void)rmdir(p);
     PCHECK(unlink(usr_sqlite) == 0);
     (void)rmdir(usr_rpm);
     (void)rmdir(usr_sys);
@@ -163,6 +181,7 @@ static void test_rpm_manifest_and_commands(void) {
     PCHECK(info.available == true);
     PCHECK(strcmp(info.latest, "2.6.2") == 0);
     PCHECK(strcmp(info.pkg_url, "https://github.com/jaygz316/tailremote/releases/download/v2.6.2/tailremote-2.6.2-1.x86_64.rpm") == 0);
+    PCHECK(strcmp(info.release_url, "https://github.com/jaygz316/tailremote/releases/tag/v2.6.2") == 0);
     PCHECK(strcmp(info.sha256, good_sha) == 0);
 
     PCHECK(tr_update_parse_manifest_for_platform(manifest, strlen(manifest), "2.6.1",
@@ -178,9 +197,23 @@ static void test_rpm_manifest_and_commands(void) {
         good_sha, "linux-rpm-x86_64", cmd, sizeof(cmd)));
     PCHECK(strstr(cmd, "f=\"$d/tailremote-2.6.2-1.x86_64.rpm\"") != NULL);
     PCHECK(strstr(cmd, "sha256sum -c -") != NULL);
+    PCHECK(strstr(cmd, "rpm-ostree install --idempotent --apply-live \"$f\"") != NULL);
     PCHECK(strstr(cmd, "sudo dnf install -y \"$f\"") != NULL);
     PCHECK(strstr(cmd, "sudo rpm -Uvh \"$f\"") != NULL);
     PCHECK(strstr(cmd, "systemctl --user restart tailremote-host.service") != NULL);
+
+    /* Prerelease fallback RPM URL keeps '-' in git tag and normalizes '-' to '~' in filename. */
+    PCHECK(tr_update_format_command_for_platform(
+        "2.6.2-rc.1", NULL, good_sha, "linux-rpm-x86_64", cmd, sizeof(cmd)));
+    PCHECK(strstr(cmd, "v2.6.2-rc.1/tailremote-2.6.2~rc.1-1.x86_64.rpm") != NULL);
+    PCHECK(strstr(cmd, "f=\"$d/tailremote-2.6.2~rc.1-1.x86_64.rpm\"") != NULL);
+
+    /* Fedora Workstation default terminals ptyxis and kgx build '-- bash -c <script>' argv. */
+    const char *term_argv[8];
+    PCHECK(tr_update_build_terminal_argv("ptyxis", "echo hi", "echo hi", term_argv));
+    PCHECK(strcmp(term_argv[0], "ptyxis") == 0 && strcmp(term_argv[1], "--") == 0);
+    PCHECK(tr_update_build_terminal_argv("kgx", "echo hi", "echo hi", term_argv));
+    PCHECK(strcmp(term_argv[0], "kgx") == 0 && strcmp(term_argv[1], "--") == 0);
 
     PCHECK(tr_update_format_command_for_platform(
         "2.6.2", "https://evil.example.com/bad.rpm",

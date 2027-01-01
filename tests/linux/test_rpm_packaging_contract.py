@@ -41,12 +41,26 @@ class RpmPackagingContractTest(unittest.TestCase):
         spec = SPEC_PATH.read_text(encoding="utf-8")
         for req in ("curl", "libcurl", "libwayland-cursor", "libxkbcommon", "cairo", "pango"):
             self.assertIn(f"Requires:       {req}", spec)
-        for rec in ("libva", "xdg-desktop-portal", "wl-clipboard", "(x264-libs or openh264)"):
+        for rec in (
+            "libva",
+            "xdg-desktop-portal",
+            "wl-clipboard",
+            "(x264-libs or openh264)",
+            "mesa-libgbm",
+            "libglvnd-egl",
+            "(libglvnd-opengl or libglvnd-glx)",
+            "pam-libs",
+        ):
             self.assertIn(f"Recommends:     {rec}", spec)
         self.assertIn("%ifarch x86_64", spec)
-        self.assertIn("Recommends:     intel-media-driver", spec)
+        self.assertIn("Recommends:     (intel-media-driver or libva-intel-media-driver)", spec)
         self.assertIn("Suggests:       tailscale", spec)
         self.assertIn("Suggests:       libnotify", spec)
+        self.assertIn("Suggests:       libkscreen", spec)
+        self.assertIn("Suggests:       xorg-x11-drv-nvidia-cuda-libs", spec)
+        self.assertIn("firewall-cmd --reload", spec)
+        self.assertIn("%preun", spec)
+        self.assertIn("systemd-update-helper", spec)
         for fpath in (
             "%{_bindir}/tailremote",
             "%{_userunitdir}/tailremote-host.service",
@@ -202,12 +216,30 @@ class RpmPackagingContractTest(unittest.TestCase):
                 text=True,
                 check=True,
             ).stdout.splitlines()
-            for rec in ("libva", "xdg-desktop-portal", "wl-clipboard", "(x264-libs or openh264)"):
+            for rec in (
+                "libva",
+                "xdg-desktop-portal",
+                "wl-clipboard",
+                "(x264-libs or openh264)",
+                "mesa-libgbm",
+                "libglvnd-egl",
+                "(libglvnd-opengl or libglvnd-glx)",
+                "pam-libs",
+            ):
                 self.assertIn(rec, recs)
             if host_arch == "x86_64":
-                self.assertIn("intel-media-driver", recs)
+                self.assertIn("(intel-media-driver or libva-intel-media-driver)", recs)
             else:
-                self.assertNotIn("intel-media-driver", recs)
+                self.assertNotIn("(intel-media-driver or libva-intel-media-driver)", recs)
+
+            scripts = subprocess.run(
+                ["rpm", "-qp", "--scripts", str(rpm_path)],
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout
+            self.assertIn("firewall-cmd --reload", scripts)
+            self.assertIn("systemd-update-helper", scripts)
 
 
 if __name__ == "__main__":

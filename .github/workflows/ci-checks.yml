@@ -286,11 +286,15 @@ jobs:
           dpkg-deb --contents "$DEB"
 
   build-linux-rpm:
-    name: Linux Host Build, Tests & .rpm (Fedora)
+    name: Linux Host Build, Tests & .rpm (Fedora ${{ matrix.fedora }})
     needs: changes
     if: needs.changes.outputs.linux == 'true'
     runs-on: ubuntu-latest
-    container: fedora:43
+    strategy:
+      fail-fast: false
+      matrix:
+        fedora: ["43", "44"]
+    container: fedora:${{ matrix.fedora }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -300,7 +304,8 @@ jobs:
           dnf install -y --setopt=install_weak_deps=False \
             cmake ninja-build gcc pkgconf-pkg-config \
             wayland-devel wayland-protocols-devel libdrm-devel pipewire-devel \
-            openssl-devel pam-devel systemd-devel libei-devel rpm-build python3 binutils
+            openssl-devel pam-devel systemd-devel libei-devel rpm-build \
+            python3 binutils dbus-daemon desktop-file-utils
 
       - name: Build and test Linux host
         run: |
@@ -310,6 +315,7 @@ jobs:
 
       - name: Package and verify .rpm
         run: |
+          desktop-file-validate linux/packaging/tailremote.desktop
           ldd build-linux/tailremote
           ./linux/packaging/rpm/build-rpm.sh \
             --binary build-linux/tailremote \
@@ -320,6 +326,8 @@ jobs:
           rpm -qpi "$RPM"
           rpm -qpl "$RPM"
           rpm -qp --requires "$RPM"
+          rpm -qp --recommends "$RPM"
+          rpm -qp --scripts "$RPM"
 
   macos-tests:
     name: macOS HostHTTPServerTests

@@ -167,7 +167,12 @@ static void test_manifest_parsing(void) {
         "{\"version\":\"2.2.0\",\"releaseUrl\":\"javascript:alert(1)\"}";
     CHECK(tr_update_parse_manifest(unsafe_url_json, strlen(unsafe_url_json), "2.1.0", &info));
     CHECK(info.available == true);
-    CHECK(strcmp(info.release_url, "https://github.com/LewisOrton/tailremote/releases/tag/v2.2.0") == 0);
+    const char *cur_plat = tr_update_platform_key();
+    if (cur_plat && strncmp(cur_plat, "linux-rpm-", 10) == 0) {
+        CHECK(strcmp(info.release_url, "https://github.com/jaygz316/tailremote/releases/tag/v2.2.0") == 0);
+    } else {
+        CHECK(strcmp(info.release_url, "https://github.com/LewisOrton/tailremote/releases/tag/v2.2.0") == 0);
+    }
 
     /* Malformed JSON & invalid manifests */
     CHECK(!tr_update_parse_manifest("", 0, "2.1.0", &info));

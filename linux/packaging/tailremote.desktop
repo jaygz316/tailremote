@@ -7,3 +7,5 @@ Icon=tailremote
 StartupWMClass=tailremote
 Terminal=false
 Categories=Network;RemoteAccess;
+Keywords=remote;desktop;vnc;rdp;tailscale;wayland;
+SingleMainWindow=true

@@ -2,6 +2,7 @@
 
 #include "tr_portal_session.h"
 #include "portal/tr_portal_clipboard.h"
+#include "portal/tr_portal_kde.h"
 #include "tr_capture.h"
 #include "input/tr_input_xkb.h"
 

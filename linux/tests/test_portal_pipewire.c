@@ -6,6 +6,9 @@
 #include "capture/tr_portal_internal.h"
 #include "capture/tr_portal_session.h"
 #include "input/tr_input_portal.h"
+#include "util/tr_telemetry.h"
+
+void tr_telemetry_inc_portal_timeout(void) {}
 
 #include <fcntl.h>
 #include <stdio.h>

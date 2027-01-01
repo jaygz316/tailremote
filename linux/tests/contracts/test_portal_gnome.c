@@ -169,6 +169,7 @@ static void run(enum scenario scenario, int creates, int wakes, bool success) {
 
 void test_portal_gnome(void) {
     CHECK(unsetenv("XDG_CURRENT_DESKTOP") == 0);
+    CHECK(unsetenv("XDG_SESSION_DESKTOP") == 0);
     CHECK(getenv("DBUS_SESSION_BUS_ADDRESS"));
     CHECK(setenv("DBUS_SYSTEM_BUS_ADDRESS", getenv("DBUS_SESSION_BUS_ADDRESS"), 1) == 0);
     CHECK(setenv("TAILREMOTE_PORTAL_TOKEN_PATH", "/dev/null/token", 1) == 0);

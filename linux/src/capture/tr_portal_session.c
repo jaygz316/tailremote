@@ -4,6 +4,7 @@
 
 #include "tr_portal_internal.h"
 #include "tr_settings.h"
+#include "util/tr_telemetry.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -72,11 +73,46 @@ void tr_portal_token_clear(void) {
 #ifdef TAILREMOTE_HAS_SDBUS
 
 static atomic_uint_fast64_t g_req_seq = 1;
+static pthread_mutex_t g_portal_backoff_mu = PTHREAD_MUTEX_INITIALIZER;
+static unsigned g_portal_consecutive_timeouts = 0;
+static int64_t g_portal_next_retry_ms = 0;
 
 static int64_t mono_ms(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (int64_t)ts.tv_sec * 1000LL + (int64_t)ts.tv_nsec / 1000000LL;
+}
+
+static void portal_backoff_record_timeout(void) {
+    tr_telemetry_inc_portal_timeout();
+    pthread_mutex_lock(&g_portal_backoff_mu);
+    unsigned n = ++g_portal_consecutive_timeouts;
+    int64_t delay_ms = 500LL << (n > 5u ? 4u : (n - 1u));
+    if (delay_ms > 10000LL) delay_ms = 10000LL;
+    g_portal_next_retry_ms = mono_ms() + delay_ms;
+    pthread_mutex_unlock(&g_portal_backoff_mu);
+}
+
+static void portal_backoff_reset(void) {
+    pthread_mutex_lock(&g_portal_backoff_mu);
+    g_portal_consecutive_timeouts = 0;
+    g_portal_next_retry_ms = 0;
+    pthread_mutex_unlock(&g_portal_backoff_mu);
+}
+
+static void portal_backoff_wait(const atomic_bool *cancel) {
+    if (cancel && atomic_load(cancel)) return;
+    pthread_mutex_lock(&g_portal_backoff_mu);
+    int64_t wait_until = g_portal_next_retry_ms;
+    pthread_mutex_unlock(&g_portal_backoff_mu);
+    int64_t rem = wait_until - mono_ms();
+    if (rem <= 0) return;
+    while (rem > 0) {
+        if (cancel && atomic_load(cancel)) return;
+        int64_t step = rem < 100 ? rem : 100;
+        usleep((useconds_t)step * 1000u);
+        rem = wait_until - mono_ms();
+    }
 }
 
 static bool build_request_path(sd_bus *bus, const char *token, char *out, size_t cap) {
@@ -387,10 +423,14 @@ static bool portal_step_start(sd_bus *bus, const char *session_handle, portal_re
     bool ok = portal_call_and_wait(bus, m, req_path, resp_out, TR_PORTAL_START_TIMEOUT_MS, startup);
     sd_bus_message_unref(m);
     if (!ok || !resp_out->stream_count) {
+        if (!resp_out->done) {
+            portal_backoff_record_timeout();
+        }
         free(resp_out->streams);
         resp_out->streams = NULL;
         return false;
     }
+    portal_backoff_reset();
     return true;
 }
 
@@ -477,6 +517,12 @@ static tr_portal_session_t *portal_session_open_impl(bool show_cursor, bool virt
     if (sd_bus_open_user(&bus) < 0 || !bus) {
         return NULL;
     }
+    if (tr_portal_is_kde_desktop() && tr_portal_session_is_locked()) {
+        fprintf(stderr, "[portal] session locked; deferring portal start\n");
+        sd_bus_unref(bus);
+        return NULL;
+    }
+    portal_backoff_wait(startup ? startup->cancel : NULL);
 
     char saved_token[TR_PORTAL_TOKEN_MAX];
     bool token_has_clipboard_meta = false;
@@ -533,6 +579,11 @@ static tr_portal_session_t *portal_session_open_impl(bool show_cursor, bool virt
         const atomic_bool *cancel = startup ? startup->cancel : NULL;
         if (!stale && (attempt || (cancel && atomic_load(cancel)))) break;
         if (rejected && tr_portal_wake_gnome(bus, cancel)) {
+            usleep(200000);
+            if (startup) startup->error[0] = '\0';
+            continue;
+        }
+        if ((rejected || !start_resp.done) && tr_portal_wake_kde(bus, cancel)) {
             usleep(200000);
             if (startup) startup->error[0] = '\0';
             continue;

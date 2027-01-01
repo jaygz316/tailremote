@@ -3,6 +3,7 @@
 #endif
 
 #include "tr_capture_internal.h"
+#include "portal/tr_portal_kde.h"
 #include "tr_json.h"
 #include "util/tr_hypr.h"
 #include "xdg-output-unstable-v1-client-protocol.h"
@@ -601,6 +602,8 @@ void tr_capture_wake_dpms(void) {
     if (!has_hyprland_sig()) {
         if (tr_capture_has_sway_sock()) {
             tr_capture_sway_wake_dpms();
+        } else if (tr_portal_is_kde_desktop()) {
+            tr_portal_wake_kde_dpms();
         }
         return;
     }

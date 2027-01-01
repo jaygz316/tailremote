@@ -120,6 +120,11 @@ void tailrtc_set_tailscale_only(tailrtc_t *rtc, int enabled);
 void tailrtc_set_bitrate_limits(tailrtc_t *rtc, uint32_t min_bps, uint32_t max_bps);
 
 /*
+ * Enables (1) or disables (0) tight low-latency playout delay capping (thread-safe).
+ */
+void tailrtc_set_low_latency_mode(tailrtc_t *rtc, int enabled);
+
+/*
  * Parses an SDP Offer, starts the dedicated ICE/DTLS/SRTP/RTCP I/O thread,
  * and writes an RFC 4566/8843 SDP Answer into answer_buf.
  * Returns 0 on success, negative error code on failure.

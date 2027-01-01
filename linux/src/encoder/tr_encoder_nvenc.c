@@ -57,8 +57,10 @@ static int ensure_cuda_input(tr_nvenc_ctx_t *enc, NV_ENC_BUFFER_FORMAT fmt) {
     return 0;
 }
 
-static void set_rate(NV_ENC_RC_PARAMS *rc, uint32_t bitrate_bps) {
-    uint32_t vbv = bitrate_bps / 8U;
+static void set_rate(NV_ENC_RC_PARAMS *rc, uint32_t bitrate_bps, tr_stream_profile_t profile) {
+    uint32_t div = (profile == TR_STREAM_PROFILE_GAMING) ? 16U :
+                   (profile == TR_STREAM_PROFILE_QUALITY) ? 4U : 8U;
+    uint32_t vbv = bitrate_bps / div;
     if (vbv < 65536U) {
         vbv = 65536U;
     }
@@ -66,44 +68,46 @@ static void set_rate(NV_ENC_RC_PARAMS *rc, uint32_t bitrate_bps) {
     rc->vbvBufferSize = rc->vbvInitialDelay = vbv;
 }
 
+static int fill_preset_chain(int max_idx, NV_ENC_GUID out_guids[7]) {
+    const NV_ENC_GUID k_presets[7] = {
+        NV_ENC_PRESET_P1_GUID,
+        NV_ENC_PRESET_P2_GUID,
+        NV_ENC_PRESET_P3_GUID,
+        NV_ENC_PRESET_P4_GUID,
+        NV_ENC_PRESET_P5_GUID,
+        NV_ENC_PRESET_P6_GUID,
+        NV_ENC_PRESET_P7_GUID,
+    };
+    if (max_idx < 0) max_idx = 0;
+    if (max_idx > 6) max_idx = 6;
+    int n = 0;
+    for (int i = max_idx; i >= 0; --i) {
+        out_guids[n++] = k_presets[i];
+    }
+    return n;
+}
+
 static int select_nvenc_presets(uint32_t width, uint32_t height, uint32_t fps,
-                                NV_ENC_GUID out_guids[4]) {
+                                tr_stream_profile_t profile, tr_encoder_preset_t preset,
+                                NV_ENC_GUID out_guids[7]) {
+    if (preset >= TR_ENCODER_PRESET_P1 && preset <= TR_ENCODER_PRESET_P7) {
+        return fill_preset_chain((int)preset - 1, out_guids);
+    }
     const char *env = getenv("TAILREMOTE_NVENC_PRESET");
-    if (env && env[0]) {
-        if (strcasecmp(env, "p1") == 0) {
-            out_guids[0] = NV_ENC_PRESET_P1_GUID;
-            return 1;
-        }
-        if (strcasecmp(env, "p2") == 0) {
-            out_guids[0] = NV_ENC_PRESET_P2_GUID;
-            out_guids[1] = NV_ENC_PRESET_P1_GUID;
-            return 2;
-        }
-        if (strcasecmp(env, "p3") == 0) {
-            out_guids[0] = NV_ENC_PRESET_P3_GUID;
-            out_guids[1] = NV_ENC_PRESET_P2_GUID;
-            out_guids[2] = NV_ENC_PRESET_P1_GUID;
-            return 3;
-        }
-        if (strcasecmp(env, "p4") == 0) {
-            out_guids[0] = NV_ENC_PRESET_P4_GUID;
-            out_guids[1] = NV_ENC_PRESET_P3_GUID;
-            out_guids[2] = NV_ENC_PRESET_P2_GUID;
-            out_guids[3] = NV_ENC_PRESET_P1_GUID;
-            return 4;
-        }
+    if (env && (env[0] == 'p' || env[0] == 'P') && env[1] >= '1' && env[1] <= '7' && env[2] == '\0') {
+        return fill_preset_chain((int)(env[1] - '1'), out_guids);
+    }
+    if (profile == TR_STREAM_PROFILE_GAMING) {
+        return fill_preset_chain(0, out_guids);
+    }
+    if (profile == TR_STREAM_PROFILE_QUALITY) {
+        int top = ((uint64_t)width * (uint64_t)height <= 2560ULL * 1440ULL && fps <= 60U) ? 5 : 4;
+        return fill_preset_chain(top, out_guids);
     }
     if ((uint64_t)width * (uint64_t)height <= 2560ULL * 1440ULL && fps <= 60U) {
-        out_guids[0] = NV_ENC_PRESET_P4_GUID;
-        out_guids[1] = NV_ENC_PRESET_P3_GUID;
-        out_guids[2] = NV_ENC_PRESET_P2_GUID;
-        out_guids[3] = NV_ENC_PRESET_P1_GUID;
-        return 4;
+        return fill_preset_chain(3, out_guids);
     }
-    out_guids[0] = NV_ENC_PRESET_P3_GUID;
-    out_guids[1] = NV_ENC_PRESET_P2_GUID;
-    out_guids[2] = NV_ENC_PRESET_P1_GUID;
-    return 3;
+    return fill_preset_chain(2, out_guids);
 }
 
 void tr_nvenc_destroy(void *ctx_ptr) {
@@ -174,6 +178,8 @@ void *tr_nvenc_create(const tr_encoder_cfg_t *cfg, tr_packet_cb on_pkt, void *us
 
     enc->codec       = cfg->codec;
     enc->hdr         = cfg->hdr;
+    enc->profile     = cfg->profile;
+    enc->preset      = cfg->preset;
     enc->width       = cfg->width;
     enc->height      = cfg->height;
     enc->fps         = cfg->fps > 0 ? cfg->fps : 60U;
@@ -251,21 +257,32 @@ void *tr_nvenc_create(const tr_encoder_cfg_t *cfg, tr_packet_cb on_pkt, void *us
         return NULL;
     }
 
-    /* Fetch ultra-low-latency preset config (default P4 <=1440p60 / P3 otherwise, fallback to P1) */
-    NV_ENC_GUID preset_candidates[4];
-    int n_presets = select_nvenc_presets(enc->width, enc->height, enc->fps, preset_candidates);
+    /* Fetch preset config according to profile/preset override (always fallback down to P1) */
+    NV_ENC_GUID preset_candidates[7];
+    int n_presets = select_nvenc_presets(enc->width, enc->height, enc->fps,
+                                         enc->profile, enc->preset, preset_candidates);
+    NV_ENC_TUNING_INFO tuning_candidates[2];
+    int n_tunings = 0;
+    if (enc->profile == TR_STREAM_PROFILE_QUALITY) {
+        tuning_candidates[n_tunings++] = NV_ENC_TUNING_INFO_LOW_LATENCY;
+    }
+    tuning_candidates[n_tunings++] = NV_ENC_TUNING_INFO_ULTRA_LOW_LATENCY;
+
     NV_ENC_GUID preset_guid = preset_candidates[0];
+    NV_ENC_TUNING_INFO tuning_info = tuning_candidates[0];
     NV_ENC_PRESET_CONFIG preset_cfg;
     st = NV_ENC_ERR_GENERIC;
-    for (int pi = 0; pi < n_presets; ++pi) {
-        preset_guid = preset_candidates[pi];
-        memset(&preset_cfg, 0, sizeof(preset_cfg));
-        preset_cfg.version           = NV_ENC_PRESET_CONFIG_VER;
-        preset_cfg.presetCfg.version = NV_ENC_CONFIG_VER;
-        st = enc->libs.fn.nvEncGetEncodePresetConfigEx(
-            enc->nv_enc, codec_guid, preset_guid,
-            NV_ENC_TUNING_INFO_ULTRA_LOW_LATENCY, &preset_cfg);
-        if (st == NV_ENC_SUCCESS) break;
+    for (int ti = 0; ti < n_tunings && st != NV_ENC_SUCCESS; ++ti) {
+        tuning_info = tuning_candidates[ti];
+        for (int pi = 0; pi < n_presets; ++pi) {
+            preset_guid = preset_candidates[pi];
+            memset(&preset_cfg, 0, sizeof(preset_cfg));
+            preset_cfg.version           = NV_ENC_PRESET_CONFIG_VER;
+            preset_cfg.presetCfg.version = NV_ENC_CONFIG_VER;
+            st = enc->libs.fn.nvEncGetEncodePresetConfigEx(
+                enc->nv_enc, codec_guid, preset_guid, tuning_info, &preset_cfg);
+            if (st == NV_ENC_SUCCESS) break;
+        }
     }
     if (st != NV_ENC_SUCCESS) {
         fprintf(stderr, "[nvenc] nvEncGetEncodePresetConfigEx failed: %d\n", (int)st);
@@ -279,16 +296,28 @@ void *tr_nvenc_create(const tr_encoder_cfg_t *cfg, tr_packet_cb on_pkt, void *us
     enc->enc_cfg.frameIntervalP   = 1; /* 0 B-frames (IPP) */
     enc->enc_cfg.frameFieldMode   = NV_ENC_PARAMS_FRAME_FIELD_MODE_FRAME;
 
-    /* Rate control: CBR ultra-low-latency with Spatial AQ and quarter-res two-pass */
-    enc->enc_cfg.rcParams.version               = NV_ENC_RC_PARAMS_VER;
-    enc->enc_cfg.rcParams.rateControlMode       = NV_ENC_PARAMS_RC_CBR;
-    set_rate(&enc->enc_cfg.rcParams, enc->bitrate_bps);
-    enc->enc_cfg.rcParams.zeroReorderDelay      = 1;
-    enc->enc_cfg.rcParams.enableLookahead       = 0;
-    enc->enc_cfg.rcParams.multiPass             = NV_ENC_TWO_PASS_QUARTER_RESOLUTION;
-    enc->enc_cfg.rcParams.enableAQ              = 1;
-    enc->enc_cfg.rcParams.aqStrength            = 8;
-    enc->enc_cfg.rcParams.lowDelayKeyFrameScale = 2;
+    /* Rate control: zero-reorder-delay CBR tuned for profile */
+    enc->enc_cfg.rcParams.version         = NV_ENC_RC_PARAMS_VER;
+    enc->enc_cfg.rcParams.rateControlMode = NV_ENC_PARAMS_RC_CBR;
+    set_rate(&enc->enc_cfg.rcParams, enc->bitrate_bps, enc->profile);
+    enc->enc_cfg.rcParams.zeroReorderDelay = 1;
+    enc->enc_cfg.rcParams.enableLookahead  = 0;
+    if (enc->profile == TR_STREAM_PROFILE_GAMING) {
+        enc->enc_cfg.rcParams.multiPass             = NV_ENC_MULTI_PASS_DISABLED;
+        enc->enc_cfg.rcParams.enableAQ              = 0;
+        enc->enc_cfg.rcParams.aqStrength            = 0;
+        enc->enc_cfg.rcParams.lowDelayKeyFrameScale = 1;
+    } else if (enc->profile == TR_STREAM_PROFILE_QUALITY) {
+        enc->enc_cfg.rcParams.multiPass             = NV_ENC_TWO_PASS_FULL_RESOLUTION;
+        enc->enc_cfg.rcParams.enableAQ              = 1;
+        enc->enc_cfg.rcParams.aqStrength            = 10;
+        enc->enc_cfg.rcParams.lowDelayKeyFrameScale = 3;
+    } else {
+        enc->enc_cfg.rcParams.multiPass             = NV_ENC_TWO_PASS_QUARTER_RESOLUTION;
+        enc->enc_cfg.rcParams.enableAQ              = 1;
+        enc->enc_cfg.rcParams.aqStrength            = 8;
+        enc->enc_cfg.rcParams.lowDelayKeyFrameScale = 2;
+    }
 
     if (cfg->codec == TR_CODEC_AV1) {
         enc->enc_cfg.profileGUID = NV_ENC_AV1_PROFILE_MAIN_GUID;
@@ -372,14 +401,24 @@ void *tr_nvenc_create(const tr_encoder_cfg_t *cfg, tr_packet_cb on_pkt, void *us
     enc->init_params.encodeConfig      = &enc->enc_cfg;
     enc->init_params.maxEncodeWidth    = enc->width;
     enc->init_params.maxEncodeHeight   = enc->height;
-    enc->init_params.tuningInfo        = NV_ENC_TUNING_INFO_ULTRA_LOW_LATENCY;
+    enc->init_params.tuningInfo        = tuning_info;
 
     st = enc->libs.fn.nvEncInitializeEncoder(enc->nv_enc, &enc->init_params);
+    if (st != NV_ENC_SUCCESS &&
+        enc->enc_cfg.rcParams.multiPass == NV_ENC_TWO_PASS_FULL_RESOLUTION) {
+        enc->enc_cfg.rcParams.multiPass = NV_ENC_TWO_PASS_QUARTER_RESOLUTION;
+        st = enc->libs.fn.nvEncInitializeEncoder(enc->nv_enc, &enc->init_params);
+    }
     if (st != NV_ENC_SUCCESS &&
         (enc->enc_cfg.rcParams.enableAQ || enc->enc_cfg.rcParams.multiPass != NV_ENC_MULTI_PASS_DISABLED)) {
         enc->enc_cfg.rcParams.enableAQ = 0;
         enc->enc_cfg.rcParams.aqStrength = 0;
         enc->enc_cfg.rcParams.multiPass = NV_ENC_MULTI_PASS_DISABLED;
+        st = enc->libs.fn.nvEncInitializeEncoder(enc->nv_enc, &enc->init_params);
+    }
+    if (st != NV_ENC_SUCCESS &&
+        enc->init_params.tuningInfo != NV_ENC_TUNING_INFO_ULTRA_LOW_LATENCY) {
+        enc->init_params.tuningInfo = NV_ENC_TUNING_INFO_ULTRA_LOW_LATENCY;
         st = enc->libs.fn.nvEncInitializeEncoder(enc->nv_enc, &enc->init_params);
     }
     if (st != NV_ENC_SUCCESS) {
@@ -478,7 +517,7 @@ static void scale_rgb32_bilinear(const uint8_t *src, uint32_t src_stride,
 }
 
 static NVENCSTATUS reconfigure(tr_nvenc_ctx_t *enc, uint32_t fps, uint32_t bitrate_bps) {
-    set_rate(&enc->enc_cfg.rcParams, bitrate_bps);
+    set_rate(&enc->enc_cfg.rcParams, bitrate_bps, enc->profile);
     NV_ENC_RECONFIGURE_PARAMS reconf = {0};
     reconf.version = NV_ENC_RECONFIGURE_PARAMS_VER;
     reconf.reInitEncodeParams = enc->init_params;

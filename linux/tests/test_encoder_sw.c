@@ -540,6 +540,25 @@ int main(void) {
     CHECK(has_h264 == true);
     CHECK(has_hevc == false);
 
+    /* 4. Gaming and Quality profiles initialize cleanly on SW encoder */
+    for (int pi = 0; pi < 2; pi++) {
+        tr_encoder_cfg_t pcfg;
+        memset(&pcfg, 0, sizeof(pcfg));
+        pcfg.codec = TR_CODEC_H264;
+        pcfg.width = 640;
+        pcfg.height = 360;
+        pcfg.fps = 60;
+        pcfg.bitrate_bps = (pi == 0) ? 4000000U : 8000000U;
+        pcfg.preferred_backend = TR_ENCODER_BACKEND_SW;
+        pcfg.profile = (pi == 0) ? TR_STREAM_PROFILE_GAMING : TR_STREAM_PROFILE_QUALITY;
+        pcfg.preset = TR_ENCODER_PRESET_AUTO;
+        pkt_capture_t pcap;
+        memset(&pcap, 0, sizeof(pcap));
+        void *penc = tr_sw_create(&pcfg, on_packet, &pcap);
+        CHECK(penc != NULL);
+        tr_sw_destroy(penc);
+    }
+
     printf("test_encoder_sw: ALL PASSED (default vendor=%s)\n", vendor);
     return 0;
 }

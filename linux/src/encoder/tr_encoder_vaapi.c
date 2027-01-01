@@ -300,6 +300,8 @@ void *tr_vaapi_create(const tr_encoder_cfg_t *cfg, tr_packet_cb on_pkt, void *us
 
     enc->codec            = cfg->codec;
     enc->hdr              = cfg->hdr;
+    enc->profile          = cfg->profile;
+    enc->preset           = cfg->preset;
     enc->width            = cfg->width;
     enc->height           = cfg->height;
     enc->fps              = cfg->fps > 0 ? cfg->fps : 60U;

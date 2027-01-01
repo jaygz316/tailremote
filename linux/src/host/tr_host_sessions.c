@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #define TR_VDISP_CREATE_LEASE_MS      30000ULL
 
@@ -19,28 +20,110 @@ bool tr_host_parse_valid_fps(const tr_jv_t *v, int *out) {
     return false;
 }
 
-static bool parse_bitrate_limit(const tr_jv_t *obj, uint32_t *out) {
+bool tr_host_parse_profile(const tr_jv_t *v, tr_stream_profile_t *out) {
+    if (!tr_jv_is_str(v)) return false;
+    const char *s = tr_jv_str(v, "");
+    if (strcasecmp(s, "auto") == 0) {
+        *out = TR_STREAM_PROFILE_AUTO;
+        return true;
+    }
+    if (strcasecmp(s, "gaming") == 0) {
+        *out = TR_STREAM_PROFILE_GAMING;
+        return true;
+    }
+    if (strcasecmp(s, "quality") == 0) {
+        *out = TR_STREAM_PROFILE_QUALITY;
+        return true;
+    }
+    if (strcasecmp(s, "saver") == 0) {
+        *out = TR_STREAM_PROFILE_SAVER;
+        return true;
+    }
+    return false;
+}
+
+bool tr_host_parse_encoder_backend(const tr_jv_t *v, tr_encoder_backend_t *out) {
+    if (!tr_jv_is_str(v)) return false;
+    const char *s = tr_jv_str(v, "");
+    if (strcasecmp(s, "auto") == 0) {
+        *out = TR_ENCODER_BACKEND_AUTO;
+        return true;
+    }
+    if (strcasecmp(s, "nvenc") == 0) {
+        *out = TR_ENCODER_BACKEND_NVENC;
+        return true;
+    }
+    if (strcasecmp(s, "vaapi") == 0) {
+        *out = TR_ENCODER_BACKEND_VAAPI;
+        return true;
+    }
+    if (strcasecmp(s, "sw") == 0 || strcasecmp(s, "software") == 0) {
+        *out = TR_ENCODER_BACKEND_SW;
+        return true;
+    }
+    return false;
+}
+
+bool tr_host_parse_encoder_preset(const tr_jv_t *v, tr_encoder_preset_t *out) {
+    if (!tr_jv_is_str(v)) return false;
+    const char *s = tr_jv_str(v, "");
+    if (strcasecmp(s, "auto") == 0) {
+        *out = TR_ENCODER_PRESET_AUTO;
+        return true;
+    }
+    if ((s[0] == 'p' || s[0] == 'P') && s[1] >= '1' && s[1] <= '7' && s[2] == '\0') {
+        *out = (tr_encoder_preset_t)(TR_ENCODER_PRESET_P1 + (s[1] - '1'));
+        return true;
+    }
+    return false;
+}
+
+const char *tr_host_profile_name(tr_stream_profile_t p) {
+    switch (p) {
+    case TR_STREAM_PROFILE_GAMING:  return "gaming";
+    case TR_STREAM_PROFILE_QUALITY: return "quality";
+    case TR_STREAM_PROFILE_SAVER:   return "saver";
+    default:                        return "auto";
+    }
+}
+
+const char *tr_host_preset_name(tr_encoder_preset_t p) {
+    switch (p) {
+    case TR_ENCODER_PRESET_P1: return "p1";
+    case TR_ENCODER_PRESET_P2: return "p2";
+    case TR_ENCODER_PRESET_P3: return "p3";
+    case TR_ENCODER_PRESET_P4: return "p4";
+    case TR_ENCODER_PRESET_P5: return "p5";
+    case TR_ENCODER_PRESET_P6: return "p6";
+    case TR_ENCODER_PRESET_P7: return "p7";
+    default:                   return "auto";
+    }
+}
+
+static bool parse_bitrate_limit(const tr_jv_t *obj, uint32_t default_bps, uint32_t *out) {
     const tr_jv_t *v = tr_jv_get(obj, "maxBitrateMbps");
     if (!v || v->type == TR_JV_NULL) {
-        *out = 50000000u;
+        *out = default_bps;
         return true;
     }
     if (!tr_jv_is_num(v)) return false;
-    double mbps = tr_jv_num(v, 50.0);
+    double mbps = tr_jv_num(v, (double)default_bps / 1000000.0);
     if (mbps < 1.0) mbps = 1.0;
-    if (mbps > 50.0) mbps = 50.0;
+    if (mbps > 100.0) mbps = 100.0;
     *out = (uint32_t)(mbps * 1000000.0);
     return true;
 }
 
-bool tr_host_parse_budget(const tr_jv_t *body, bool enabled, tr_video_budget_t *budget) {
+bool tr_host_parse_budget(const tr_jv_t *body, bool enabled, tr_stream_profile_t profile,
+                          tr_video_budget_t *budget) {
     const tr_jv_t *mode = enabled ? tr_jv_get(body, "dataSaver") : NULL;
     if (mode && mode->type != TR_JV_NULL) {
         if (!tr_jv_is_bool(mode)) return false;
         budget->data_saver = tr_jv_bool(mode, false);
     }
+    uint32_t default_bps = (profile == TR_STREAM_PROFILE_QUALITY) ? 80000000u : 50000000u;
     if (!budget->maximum_bps || tr_jv_is_bool(mode) || tr_jv_bool(tr_jv_get(body, "updateBitrate"), false))
-        return parse_bitrate_limit(body, &budget->maximum_bps);
+        return parse_bitrate_limit(body, default_bps, &budget->maximum_bps);
     return true;
 }
 
@@ -204,6 +287,8 @@ void tr_host_handle_session_routes(tr_host_t *host, tailhttp_conn_t *conn,
         int capture_fps = 0;
         double total_encode_sec = 0.0;
         bool hdr = false;
+        tr_stream_profile_t profile = TR_STREAM_PROFILE_AUTO;
+        tr_encoder_preset_t preset = TR_ENCODER_PRESET_AUTO;
 
         pthread_mutex_lock(&s->media_mu);
         snprintf(backend, sizeof(backend), "%s", s->enc ? tr_encoder_backend_name(s->enc) : "");
@@ -214,6 +299,8 @@ void tr_host_handle_session_routes(tr_host_t *host, tailhttp_conn_t *conn,
         capture_fps = s->fps;
         total_encode_sec = s->total_encode_sec;
         hdr = s->hdr;
+        profile = s->stream_profile;
+        preset = s->encoder_preset;
         memcpy(last_error, s->last_error, sizeof(last_error));
         last_error[sizeof(last_error) - 1] = '\0';
         pthread_mutex_unlock(&s->media_mu);
@@ -224,6 +311,9 @@ void tr_host_handle_session_routes(tr_host_t *host, tailhttp_conn_t *conn,
         tr_jb_kv_str(&jb, "encoderImplementation", backend);
         tr_jb_kv_bool(&jb, "powerEfficientEncoder",
                       strncmp(backend, "vaapi_", 6) == 0 || strncmp(backend, "nvenc_", 6) == 0);
+        tr_jb_kv_str(&jb, "profile", tr_host_profile_name(profile));
+        tr_jb_kv_str(&jb, "encoderPreset", tr_host_preset_name(preset));
+        tr_jb_kv_str(&jb, "capture", atomic_load(&s->capture_dmabuf) ? "dmabuf" : "shm");
         tr_jb_kv_uint(&jb, "framesEncoded", atomic_load(&s->frames_encoded));
         tr_jb_kv_uint(&jb, "frameWidth", frame_width);
         tr_jb_kv_uint(&jb, "frameHeight", frame_height);
@@ -329,12 +419,61 @@ void tr_host_handle_session_routes(tr_host_t *host, tailhttp_conn_t *conn,
         const tr_jv_t *fv = tr_jv_get(body, "fps");
         bool has_fps = fv && tr_host_parse_valid_fps(fv, &new_fps);
 
+        tr_stream_profile_t new_profile = s->stream_profile;
+        const tr_jv_t *prof_v = tr_jv_get(body, "profile");
+        bool has_profile = (prof_v && prof_v->type != TR_JV_NULL);
+        if (has_profile && !tr_host_parse_profile(prof_v, &new_profile)) {
+            pthread_mutex_unlock(&host->mu);
+            tr_json_free(body);
+            tailhttp_send_error(conn, 400, "Invalid stream profile", NULL, false);
+            return;
+        }
+
+        tr_encoder_backend_t new_backend = s->preferred_backend;
+        const tr_jv_t *enc_v = tr_jv_get(body, "encoder");
+        bool has_backend = (enc_v && enc_v->type != TR_JV_NULL);
+        if (has_backend && !tr_host_parse_encoder_backend(enc_v, &new_backend)) {
+            pthread_mutex_unlock(&host->mu);
+            tr_json_free(body);
+            tailhttp_send_error(conn, 400, "Invalid encoder backend", NULL, false);
+            return;
+        }
+
+        tr_encoder_preset_t new_preset = s->encoder_preset;
+        const tr_jv_t *preset_v = tr_jv_get(body, "encoderPreset");
+        bool has_preset = (preset_v && preset_v->type != TR_JV_NULL);
+        if (has_preset && !tr_host_parse_encoder_preset(preset_v, &new_preset)) {
+            pthread_mutex_unlock(&host->mu);
+            tr_json_free(body);
+            tailhttp_send_error(conn, 400, "Invalid encoder preset", NULL, false);
+            return;
+        }
+
+        const tr_jv_t *ll_v = tr_jv_get(body, "lowLatency");
+        bool has_ll = (ll_v && ll_v->type != TR_JV_NULL);
+        bool new_ll = s->low_latency;
+        if (has_ll) {
+            if (!tr_jv_is_bool(ll_v)) {
+                pthread_mutex_unlock(&host->mu);
+                tr_json_free(body);
+                tailhttp_send_error(conn, 400, "Invalid lowLatency setting", NULL, false);
+                return;
+            }
+            new_ll = tr_jv_bool(ll_v, false);
+        } else if (has_profile && new_profile != s->stream_profile) {
+            new_ll = (new_profile == TR_STREAM_PROFILE_GAMING);
+        }
+
         tr_video_budget_t budget = s->budget;
-        if (!tr_host_parse_budget(body, host->tailvision, &budget)) {
+        const tr_jv_t *ds_v = host->tailvision ? tr_jv_get(body, "dataSaver") : NULL;
+        if (!tr_host_parse_budget(body, host->tailvision, new_profile, &budget)) {
             pthread_mutex_unlock(&host->mu);
             tr_json_free(body);
             tailhttp_send_error(conn, 400, "Invalid video settings", NULL, false);
             return;
+        }
+        if (has_profile && host->tailvision && !(ds_v && ds_v->type != TR_JV_NULL)) {
+            budget.data_saver = (new_profile == TR_STREAM_PROFILE_SAVER);
         }
 
         const tr_jv_t *sc = tr_jv_get(body, "showCursor");
@@ -354,9 +493,31 @@ void tr_host_handle_session_routes(tr_host_t *host, tailhttp_conn_t *conn,
         }
         tr_capture_t *cap = NULL;
         bool show_cursor = false;
-        if (has_fps || has_cursor || update_size || budget.maximum_bps != s->budget.maximum_bps ||
+        bool disable_dmabuf = false;
+        bool ll_changed = false;
+        if (has_fps || has_cursor || update_size || has_profile || has_backend || has_preset || has_ll ||
+            budget.maximum_bps != s->budget.maximum_bps ||
             budget.data_saver != s->budget.data_saver) {
             pthread_mutex_lock(&s->media_mu);
+            bool enc_changed = (has_profile && new_profile != s->stream_profile) ||
+                               (has_backend && new_backend != s->preferred_backend) ||
+                               (has_preset && new_preset != s->encoder_preset);
+            if (enc_changed) {
+                if (has_profile) s->stream_profile = new_profile;
+                if (has_backend) s->preferred_backend = new_backend;
+                if (has_preset) s->encoder_preset = new_preset;
+                s->enc_reinit_needed = true;
+                atomic_store(&s->force_idr, true);
+                if (has_backend && new_backend == TR_ENCODER_BACKEND_SW) {
+                    disable_dmabuf = true;
+                }
+            }
+            if (has_ll || has_profile) {
+                if (s->low_latency != new_ll) {
+                    s->low_latency = new_ll;
+                    ll_changed = true;
+                }
+            }
             if (update_size) {
                 s->max_capture_width = (uint32_t)width;
                 s->max_capture_height = (uint32_t)height;
@@ -371,7 +532,11 @@ void tr_host_handle_session_routes(tr_host_t *host, tailhttp_conn_t *conn,
             show_cursor = s->show_cursor;
             pthread_mutex_unlock(&s->media_mu);
         }
+        if (ll_changed && s->rtc) {
+            tailrtc_set_low_latency_mode(s->rtc, new_ll ? 1 : 0);
+        }
         if (cap) {
+            if (disable_dmabuf) tr_capture_disable_dmabuf(cap);
             if (has_cursor) tr_capture_set_show_cursor(cap, show_cursor);
             if (has_fps) tr_capture_set_fps(cap, new_fps);
             if (update_size) tr_capture_request_settle(cap);
@@ -433,7 +598,7 @@ void tr_host_handle_session_routes(tr_host_t *host, tailhttp_conn_t *conn,
             return;
         }
         tr_video_budget_t budget = s->budget;
-        if (!tr_host_parse_budget(body, host->tailvision, &budget)) {
+        if (!tr_host_parse_budget(body, host->tailvision, s->stream_profile, &budget)) {
             pthread_mutex_unlock(&host->mu);
             tr_json_free(body);
             tailhttp_send_error(conn, 400, "Invalid video settings", NULL, false);

@@ -250,6 +250,7 @@ int tr_encoder_encode(tr_encoder_t *enc, const tr_frame_t *frame, bool force_idr
     return 0;
 }
 void tailrtc_set_bitrate_limits(tailrtc_t *rtc, uint32_t min, uint32_t max) { (void)rtc; (void)min; (void)max; }
+void tailrtc_set_low_latency_mode(tailrtc_t *rtc, int enabled) { (void)rtc; (void)enabled; }
 int tr_encoder_set_bitrate(tr_encoder_t *enc, uint32_t bitrate_bps) { (void)enc; (void)bitrate_bps; return 0; }
 const char *tr_encoder_backend_name(const tr_encoder_t *enc) { (void)enc; return "sw_h264"; }
 tr_codec_t tr_encoder_codec(const tr_encoder_t *enc) { (void)enc; return TR_CODEC_H264; }
@@ -258,6 +259,10 @@ bool tr_encoder_supports_dmabuf(tr_codec_t codec, bool hdr) {
     g_rec.dmabuf_probe_codec = codec;
     g_rec.dmabuf_probe_hdr = hdr;
     return g_rec.encoder_supports_dmabuf;
+}
+bool tr_encoder_supports_dmabuf_for_backend(tr_encoder_backend_t backend, tr_codec_t codec, bool hdr) {
+    (void)backend;
+    return tr_encoder_supports_dmabuf(codec, hdr);
 }
 
 tr_audio_t *tr_audio_create(tr_audio_pkt_cb cb, void *userdata) { (void)cb; (void)userdata; return NULL; }

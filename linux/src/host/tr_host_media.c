@@ -88,7 +88,7 @@ static void on_capture_frame(const tr_frame_t *frame, void *userdata) {
                         &s->capture_limits, s->max_capture_width, s->max_capture_height,
                         &enc_w, &enc_h);
 
-    if (!s->enc || s->frame_width != enc_w || s->frame_height != enc_h || s->enc_fps != cur_fps || s->hdr != (s->hdr_requested && frame->hdr)) {
+    if (!s->enc || s->enc_reinit_needed || s->frame_width != enc_w || s->frame_height != enc_h || s->enc_fps != cur_fps || s->hdr != (s->hdr_requested && frame->hdr)) {
         if (s->enc) {
             tr_encoder_destroy(s->enc);
             s->enc = NULL;
@@ -105,6 +105,9 @@ static void on_capture_frame(const tr_frame_t *frame, void *userdata) {
         ecfg.h264_profile_idc = 100; /* High profile */
         ecfg.h264_profile_iop = 0;
         ecfg.preferred_render_idx = s->cap ? tr_capture_get_drm_render_idx(s->cap) : 0;
+        ecfg.preferred_backend = s->preferred_backend;
+        ecfg.profile = s->stream_profile;
+        ecfg.preset = s->encoder_preset;
 
         s->enc = tr_encoder_create(&ecfg, on_encoded_packet, s);
         if (!s->enc && ecfg.hdr) {
@@ -120,6 +123,7 @@ static void on_capture_frame(const tr_frame_t *frame, void *userdata) {
             }
             return;
         }
+        s->enc_reinit_needed = false;
         s->hdr = ecfg.hdr;
         s->frame_width = enc_w;
         s->frame_height = enc_h;
@@ -379,8 +383,9 @@ tr_capture_t *tr_host_create_capture(tr_session_t *s) {
         bool hdr = s->hdr_requested;
         tr_capture_set_show_cursor(new_cap, s->show_cursor);
         tr_capture_set_hdr(new_cap, hdr);
-        if (tr_capture_detect_backend() == TR_CAPTURE_BACKEND_PORTAL &&
-            !tr_encoder_supports_dmabuf(s->codec, hdr)) {
+        if (s->preferred_backend == TR_ENCODER_BACKEND_SW ||
+            (tr_capture_detect_backend() == TR_CAPTURE_BACKEND_PORTAL &&
+             !tr_encoder_supports_dmabuf_for_backend(s->preferred_backend, s->codec, hdr))) {
             tr_capture_disable_dmabuf(new_cap);
         }
     }

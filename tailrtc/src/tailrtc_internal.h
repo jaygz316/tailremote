@@ -566,6 +566,7 @@ struct tailrtc_s {
     uint64_t socket_stall_since_ms;
     uint64_t last_impairment_us;
     int playout_elevated;
+    _Atomic int low_latency_mode;
     uint64_t last_audio_send_us;
     uint64_t last_playout_check_us;
     tailrtc_bwe_t bwe;

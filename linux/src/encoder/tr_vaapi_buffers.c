@@ -21,8 +21,26 @@ typedef struct {
     VAEncMiscParameterFrameRate param;
 } va_misc_fps_t;
 
+static bool vaapi_is_gaming(const tr_vaapi_ctx_t *enc) {
+    if (enc->preset == TR_ENCODER_PRESET_P1 || enc->preset == TR_ENCODER_PRESET_P2) return true;
+    return enc->preset == TR_ENCODER_PRESET_AUTO && enc->profile == TR_STREAM_PROFILE_GAMING;
+}
+
+static bool vaapi_is_quality(const tr_vaapi_ctx_t *enc) {
+    if (enc->preset >= TR_ENCODER_PRESET_P5 && enc->preset <= TR_ENCODER_PRESET_P7) return true;
+    return enc->preset == TR_ENCODER_PRESET_AUTO && enc->profile == TR_STREAM_PROFILE_QUALITY;
+}
+
 static uint32_t compute_vbv_bits(const tr_vaapi_ctx_t *enc) {
-    uint32_t vbv = enc->bitrate_bps / (enc->short_vbv && !enc->settle_fps ? 16U : 4U);
+    uint32_t div = 4U;
+    if (enc->short_vbv && !enc->settle_fps) {
+        div = 16U;
+    } else if (vaapi_is_gaming(enc)) {
+        div = 16U;
+    } else if (vaapi_is_quality(enc)) {
+        div = 2U;
+    }
+    uint32_t vbv = enc->bitrate_bps / div;
     if (vbv < 65536U) {
         vbv = 65536U;
     }
@@ -82,10 +100,22 @@ static int add_rate_control_buffers(tr_vaapi_ctx_t *enc, bool include_fps,
         rc.type                                 = VAEncMiscParameterTypeRateControl;
         rc.param.bits_per_second                = enc->bitrate_bps;
         rc.param.target_percentage              = (enc->rc_mode == VA_RC_CBR) ? 100U : 90U;
-        rc.param.window_size                    = 500U; /* 500 ms */
-        rc.param.initial_qp                     = 26U;
-        rc.param.min_qp                         = 16U;
-        rc.param.max_qp                         = 48U;
+        if (vaapi_is_gaming(enc)) {
+            rc.param.window_size                = 200U;
+            rc.param.initial_qp                 = 26U;
+            rc.param.min_qp                     = 18U;
+            rc.param.max_qp                     = 44U;
+        } else if (vaapi_is_quality(enc)) {
+            rc.param.window_size                = 1000U;
+            rc.param.initial_qp                 = 22U;
+            rc.param.min_qp                     = 12U;
+            rc.param.max_qp                     = 40U;
+        } else {
+            rc.param.window_size                = 500U; /* 500 ms */
+            rc.param.initial_qp                 = 26U;
+            rc.param.min_qp                     = 16U;
+            rc.param.max_qp                     = 48U;
+        }
         rc.param.rc_flags.bits.disable_frame_skip   = 1;
         rc.param.rc_flags.bits.disable_bit_stuffing = 1;
 

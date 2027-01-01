@@ -246,6 +246,7 @@ tailrtc_t *tailrtc_create(const tailrtc_config_t *config)
     atomic_init(&rtc->desired_max_bps, rtc->config.max_bitrate_bps);
     atomic_init(&rtc->limits_dirty, 0);
     atomic_init(&rtc->pace_video_bursts, 0);
+    atomic_init(&rtc->low_latency_mode, 0);
 
     tailrtc_bwe_init(&rtc->bwe, rtc->config.min_bitrate_bps, rtc->config.max_bitrate_bps);
 
@@ -461,6 +462,16 @@ void tailrtc_set_bitrate_limits(tailrtc_t *rtc, uint32_t min_bps, uint32_t max_b
     }
     atomic_store_explicit(&rtc->limits_dirty, 1, memory_order_release);
     tailrtc_wake_io_thread(rtc);
+}
+
+void tailrtc_set_low_latency_mode(tailrtc_t *rtc, int enabled)
+{
+    if (!rtc) {
+        return;
+    }
+    int v = enabled ? 1 : 0;
+    atomic_store_explicit(&rtc->low_latency_mode, v, memory_order_release);
+    tailrtc_rtp_sender_set_playout_delay_bounds(&rtc->rtp_sender, 0u, v ? 0u : 2u);
 }
 
 static int generate_session_answer(const tailrtc_t *rtc,

@@ -1729,7 +1729,69 @@ dialog select:hover {
   padding: 7px 0;
   gap: 12px;
 }
-.field > span { font-size: 13.5px; font-weight: 500; color: rgba(244, 244, 245, 0.9); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.field > span, .field > label { font-size: 13.5px; font-weight: 500; color: rgba(244, 244, 245, 0.9); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.field-stack {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+.segmented-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
+  width: 100%;
+}
+.segmented-grid button {
+  text-align: center;
+  min-width: 0;
+  padding: 6px 6px;
+  font-size: 12px;
+}
+.modeDesc {
+  min-height: 2.6em;
+  line-height: 1.35;
+}
+.advancedSection {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 8px;
+}
+.selectField select {
+  flex: none;
+  min-width: 148px;
+  max-width: 64%;
+  padding: 5px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.selectField select:focus-visible,
+.segmented button:focus-visible,
+.panelActionBtn:focus-visible,
+#panelContent details summary:focus-visible {
+  outline: 2px solid var(--accent-ink);
+  outline-offset: 2px;
+}
+.advancedActions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 4px;
+}
+.advancedActions .panelActionBtn {
+  margin-top: 0;
+}
+@media (pointer: coarse) {
+  .segmented button,
+  .selectField select,
+  .panelActionBtn {
+    min-height: 40px;
+  }
+}
 .controlsSection, .displayMode { display: flex; flex-direction: column; gap: 8px; }
 .controlsSection .field { padding: 0 4px 0 10px; min-height: 32px; }
 .controlsSection .segmented button { min-width: 52px; text-align: center; }

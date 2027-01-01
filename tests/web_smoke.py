@@ -425,11 +425,13 @@ def main() -> int:
             if codec_offer.get("codec") != "H264" or not re.search(rf"^a=rtpmap:{first_pt} H264/90000", sdp, re.M):
                 raise RuntimeError(f"H264 URL override did not prefer H264 in Chrome's SDP: {video_line!r}")
             cdp.evaluate("document.getElementById('qualityButton').click()", session_id)
-            if cdp.evaluate(
-                "[...document.querySelectorAll('#panel .field')].some(row => /Codec|Automatic/.test(row.textContent)) || "
-                "Boolean(document.querySelector('#panel select'))", session_id,
-            ):
-                raise RuntimeError("Settings contains a codec picker")
+            adv_ok = cdp.evaluate(
+                "Boolean(document.querySelector('#panel details')) && "
+                "[...document.querySelectorAll('#panel details .field')].some(row => /Codec/.test(row.textContent))",
+                session_id,
+            )
+            if not adv_ok:
+                raise RuntimeError("Advanced section missing Codec control")
             cdp.evaluate("document.getElementById('panel').close()", session_id)
             layout = cdp.evaluate(
                 """(() => {

@@ -3,6 +3,7 @@ import { api } from './api.js';
 import { displayModeControls, getDisplayModeVersion, resolveOfferMaxSize, viewerMatchTarget, windowsDisplayModes } from './display-mode.js';
 import { localizeError, onLanguageChange, t } from './i18n.js';
 import { el, formatNetworkPath, renderStreamPanel, segmentedField } from './panel-stream.js';
+import { needsReconnectForChange } from './stream-profiles.js';
 
 export { formatNetworkPath };
 
@@ -47,6 +48,7 @@ export function installPanels({
   getCurrent,
   save,
   streamMode,
+  hostRefreshTier,
   enqueueStreamUpdate,
   selectDisplay,
   beginSelection,
@@ -73,7 +75,7 @@ export function installPanels({
   let activeTrigger = null;
   let disposeStream = null;
   let disposeModes = () => {};
-  let syncDataSaverUi = null;
+  let syncModeUi = null;
   let syncOpenDisplayPanel = null;
   let creatingVirtualDisplay = false;
 
@@ -154,7 +156,7 @@ export function installPanels({
     disposeStream = null;
     input.releaseAll();
     disposeModes();
-    syncDataSaverUi = null;
+    syncModeUi = null;
     syncOpenDisplayPanel = null;
     content.replaceChildren();
     if (kind) panel.dataset.kind = kind;
@@ -171,7 +173,7 @@ export function installPanels({
     if (panel.open) return;
     delete panel.dataset.kind;
     disposeModes();
-    syncDataSaverUi = null;
+    syncModeUi = null;
     syncOpenDisplayPanel = null;
     disposeStream?.();
     disposeStream = null;
@@ -544,27 +546,51 @@ export function installPanels({
     connect();
   }
 
-  function setDataSaver(enabled) {
+  function applyStreamSettings(patch, { forceReconnect = false } = {}) {
     const currentPrefs = getPrefs();
     if (!currentPrefs) return;
-    currentPrefs.dataSaver = Boolean(enabled);
+    const prevSnapshot = { ...currentPrefs };
+    const prevMaxSize = resolveOfferMaxSize(touchViewer, getDisplay(), Boolean(currentPrefs.dataSaver));
+    Object.assign(currentPrefs, patch);
+    if ('profile' in patch && !('dataSaver' in patch)) {
+      currentPrefs.dataSaver = currentPrefs.profile === 'saver';
+    } else if ('dataSaver' in patch && !('profile' in patch)) {
+      currentPrefs.profile = currentPrefs.dataSaver ? 'saver' : (currentPrefs.profile === 'saver' ? 'auto' : currentPrefs.profile);
+    }
     const mode = streamMode(currentPrefs);
     currentPrefs.fps = mode.fps;
     save();
     refreshBadges();
-    syncDataSaverUi?.(currentPrefs.dataSaver);
-    if (hdrChanged()) return connect();
-    const nextMaxSize = resolveOfferMaxSize(touchViewer, getDisplay(), currentPrefs.dataSaver);
-    updateLiveStream({
+    syncModeUi?.(currentPrefs.profile || (currentPrefs.dataSaver ? 'saver' : 'auto'));
+    getCurrent()?.refreshJitterBuffer?.();
+
+    const shouldReconnect = forceReconnect || needsReconnectForChange(prevSnapshot, currentPrefs, hdrChanged());
+    if (shouldReconnect) return connect();
+
+    const nextMaxSize = resolveOfferMaxSize(touchViewer, getDisplay(), Boolean(currentPrefs.dataSaver));
+    const maxSizeChanged = (prevMaxSize?.maxWidth ?? 0) !== (nextMaxSize?.maxWidth ?? 0) ||
+      (prevMaxSize?.maxHeight ?? 0) !== (nextMaxSize?.maxHeight ?? 0);
+    const payload = {
       ...mode,
-      updateMaxSize: true,
-      maxWidth: nextMaxSize?.maxWidth ?? 0,
-      maxHeight: nextMaxSize?.maxHeight ?? 0,
-    }, (session) => {
-      session.offerMaxSize = nextMaxSize;
+      ...(maxSizeChanged ? {
+        updateMaxSize: true,
+        maxWidth: nextMaxSize?.maxWidth ?? 0,
+        maxHeight: nextMaxSize?.maxHeight ?? 0,
+      } : {}),
+    };
+    const disabledSaver = prevSnapshot.dataSaver && !currentPrefs.dataSaver;
+    updateLiveStream(payload, (session) => {
+      if (maxSizeChanged) session.offerMaxSize = nextMaxSize;
       session.fps = mode.fps;
-      if (!enabled && !getPrefs()?.dataSaver) onDataSaverDisabled?.();
+      if (disabledSaver && !getPrefs()?.dataSaver) onDataSaverDisabled?.();
     });
+  }
+
+  function setDataSaver(enabled) {
+    const currentPrefs = getPrefs();
+    if (!currentPrefs) return;
+    const nextProfile = enabled ? 'saver' : (currentPrefs.profile === 'saver' ? 'auto' : currentPrefs.profile);
+    applyStreamSettings({ profile: nextProfile, dataSaver: Boolean(enabled) });
   }
 
   $('qualityButton').onclick = () => {
@@ -575,19 +601,35 @@ export function installPanels({
       touchViewer,
       input,
       getHost,
+      getDisplay,
       getPrefs,
       getSwapCtrlCmd,
       setSwapCtrlCmd,
       getCurrent,
       save,
+      hostRefreshTier,
       setDataSaver,
+      onProfileChange: (nextProfile) => {
+        applyStreamSettings({ profile: nextProfile, dataSaver: nextProfile === 'saver' });
+      },
+      onAdvancedChange: (patch) => {
+        applyStreamSettings(patch);
+      },
+      onResetAdvanced: () => {
+        applyStreamSettings({
+          codec: 'auto',
+          encoder: 'auto',
+          encoderPreset: 'auto',
+          fpsLimit: null,
+          maxBitrateMbps: null,
+          jitterBuffer: 'auto',
+          hdrMode: 'auto',
+        });
+      },
       onCodecChange: (nextCodec) => {
         const currentPrefs = getPrefs();
         if (!currentPrefs || currentPrefs.codec === nextCodec) return;
-        currentPrefs.codec = nextCodec;
-        save();
-        refreshBadges();
-        connect();
+        applyStreamSettings({ codec: nextCodec }, { forceReconnect: true });
       },
       refreshHud,
       subscribeRtcStats,
@@ -595,7 +637,7 @@ export function installPanels({
       getLatestRtcStats,
       closePanel,
     });
-    syncDataSaverUi = streamPanel.syncDataSaverUi;
+    syncModeUi = streamPanel.syncModeUi;
     disposeStream = streamPanel.dispose;
   };
 

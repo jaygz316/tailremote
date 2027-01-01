@@ -137,10 +137,59 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
         tailhttp_send_error(conn, 400, "Unsupported frame rate", NULL, false);
         return;
     }
-    if (!tr_host_parse_budget(body, host->tailvision, &budget)) {
+
+    tr_stream_profile_t profile = TR_STREAM_PROFILE_AUTO;
+    const tr_jv_t *prof_v = tr_jv_get(body, "profile");
+    bool has_profile = (prof_v && prof_v->type != TR_JV_NULL);
+    if (has_profile && !tr_host_parse_profile(prof_v, &profile)) {
+        tr_json_free(body);
+        tailhttp_send_error(conn, 400, "Invalid stream profile", NULL, false);
+        return;
+    }
+
+    tr_encoder_backend_t pref_backend = TR_ENCODER_BACKEND_AUTO;
+    const tr_jv_t *enc_v = tr_jv_get(body, "encoder");
+    if (enc_v && enc_v->type != TR_JV_NULL && !tr_host_parse_encoder_backend(enc_v, &pref_backend)) {
+        tr_json_free(body);
+        tailhttp_send_error(conn, 400, "Invalid encoder backend", NULL, false);
+        return;
+    }
+
+    tr_encoder_preset_t enc_preset = TR_ENCODER_PRESET_AUTO;
+    const tr_jv_t *preset_v = tr_jv_get(body, "encoderPreset");
+    if (preset_v && preset_v->type != TR_JV_NULL && !tr_host_parse_encoder_preset(preset_v, &enc_preset)) {
+        tr_json_free(body);
+        tailhttp_send_error(conn, 400, "Invalid encoder preset", NULL, false);
+        return;
+    }
+
+    const tr_jv_t *ll_v = tr_jv_get(body, "lowLatency");
+    bool has_low_latency = false;
+    bool low_latency = false;
+    if (ll_v && ll_v->type != TR_JV_NULL) {
+        if (!tr_jv_is_bool(ll_v)) {
+            tr_json_free(body);
+            tailhttp_send_error(conn, 400, "Invalid lowLatency setting", NULL, false);
+            return;
+        }
+        has_low_latency = true;
+        low_latency = tr_jv_bool(ll_v, false);
+    }
+
+    const tr_jv_t *ds_v = host->tailvision ? tr_jv_get(body, "dataSaver") : NULL;
+    if (!tr_host_parse_budget(body, host->tailvision, profile, &budget)) {
         tr_json_free(body);
         tailhttp_send_error(conn, 400, "Invalid video settings", NULL, false);
         return;
+    }
+    if (has_profile && profile == TR_STREAM_PROFILE_SAVER && host->tailvision &&
+        !(ds_v && ds_v->type != TR_JV_NULL)) {
+        budget.data_saver = true;
+    } else if (!has_profile && budget.data_saver) {
+        profile = TR_STREAM_PROFILE_SAVER;
+    }
+    if (!has_low_latency) {
+        low_latency = (profile == TR_STREAM_PROFILE_GAMING);
     }
     bool want_hdr = tr_jv_bool(tr_jv_get(body, "hdr"), false);
     bool want_audio = tr_jv_bool(tr_jv_get(body, "audio"), false);
@@ -339,6 +388,10 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
     snprintf(s->peer_ip, sizeof(s->peer_ip), "%s", req->peer_ip);
     s->fps = fps;
     s->budget = budget;
+    s->preferred_backend = pref_backend;
+    s->stream_profile = profile;
+    s->encoder_preset = enc_preset;
+    s->low_latency = low_latency;
     s->max_bitrate_bps = tr_video_limit(budget, 0, 0, (uint16_t)fps);
     s->target_bitrate_bps = s->max_bitrate_bps > 12000000u ? 12000000u : s->max_bitrate_bps;
     s->show_cursor = show_cursor;
@@ -374,10 +427,26 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
         tailhttp_send_error(conn, 500, "TailRTC initialization failed", NULL, false);
         return;
     }
+    tailrtc_set_low_latency_mode(s->rtc, s->low_latency ? 1 : 0);
 
     const char *want_codec = codec_req[0] && strcasecmp(codec_req, "auto") ? codec_req :
         (want_hdr ? "H265" : (pref_codec[0] ? pref_codec : "H264"));
-    if (strcasecmp(want_codec, "AV1") == 0 && !want_hdr && tr_encoder_supports_av1()) {
+    if (s->preferred_backend == TR_ENCODER_BACKEND_SW) {
+        want_hdr = false;
+        tailrtc_set_preferred_codec(s->rtc, "H264");
+    } else if (s->preferred_backend == TR_ENCODER_BACKEND_VAAPI) {
+        tr_encoder_backends_t eb;
+        tr_encoder_probe_backends(&eb);
+        if (strcasecmp(want_codec, "AV1") == 0) {
+            if (eb.vaapi_hevc) tailrtc_set_preferred_codec(s->rtc, "H265");
+            else tailrtc_set_preferred_codec(s->rtc, "H264");
+        } else if ((strcasecmp(want_codec, "H265") == 0 || strcasecmp(want_codec, "HEVC") == 0) &&
+                   eb.vaapi_hevc) {
+            tailrtc_set_preferred_codec(s->rtc, "H265");
+        } else {
+            tailrtc_set_preferred_codec(s->rtc, "H264");
+        }
+    } else if (strcasecmp(want_codec, "AV1") == 0 && !want_hdr && tr_encoder_supports_av1()) {
         tailrtc_set_preferred_codec(s->rtc, "AV1");
     } else if ((strcasecmp(want_codec, "H265") == 0 || strcasecmp(want_codec, "HEVC") == 0) &&
         tr_encoder_supports_hevc()) {

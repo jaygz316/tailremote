@@ -9,6 +9,7 @@ import {
 } from './overlay.js';
 import { createPresentationWatchdog, createVideoPlaybackController } from './presentation-watchdog.js';
 import { readInboundVideoDiag, summarizeRtcStats } from './rtc-stats.js';
+import { resolveEffectiveJitterMode } from './stream-profiles.js';
 
 const AUTO_RECONNECT_DELAYS = [250, 500, 1000, 2000, 3500, 5000];
 const AUTO_RECONNECT_STEADY_DELAY_MS = 5000;
@@ -222,8 +223,12 @@ export function initSession({
     const display = getDisplay();
     const host = getHost();
     if (!prefs || !display || !host) return null;
-    const effectiveCodec = hevcAutoFallback && prefs.codec === 'auto' ? 'H264' : prefs.codec;
-    const preferHdr = shouldPreferHdr(prefs.dataSaver, display, host.codecs,
+    const baseCodec = hevcAutoFallback && prefs.codec === 'auto' ? 'H264' : prefs.codec;
+    const effectiveCodec = prefs.encoder === 'sw'
+      ? 'H264'
+      : (prefs.encoder === 'vaapi' && baseCodec === 'AV1' ? 'auto' : baseCodec);
+    const allowHdr = prefs.hdrMode !== 'off' && prefs.encoder !== 'sw';
+    const preferHdr = allowHdr && shouldPreferHdr(prefs.dataSaver, display, host.codecs,
       effectiveCodec, viewerHdr?.matches, main10);
     return { effectiveCodec, preferHdr };
   }
@@ -504,8 +509,9 @@ export function initSession({
       session.isPlayInFlight = playback.isPlayInFlight;
       session.applyAudio = playback.applyAudio;
       session.tryAutoUnmute = playback.tryAutoUnmute;
-      const jb = createJitterBufferController(pc, () => current === session);
+      const jb = createJitterBufferController(pc, () => current === session, undefined, () => resolveEffectiveJitterMode(getPrefs()));
       session.stopJb = jb.stop;
+      session.refreshJitterBuffer = jb.refresh;
       const presentationWatchdog = createPresentationWatchdog({
         video,
         isSessionActive: () => current === session && session.pc?.connectionState === 'connected',
@@ -619,14 +625,25 @@ export function initSession({
         showCursor: false,
         clientId: getClientId(),
       };
+      if (host.supportsStreamProfiles) {
+        const profile = prefs.profile || (prefs.dataSaver ? 'saver' : 'auto');
+        const jitter = prefs.jitterBuffer || 'auto';
+        request.profile = profile;
+        request.encoder = prefs.encoder || 'auto';
+        request.encoderPreset = prefs.encoderPreset || 'auto';
+        request.lowLatency = jitter === 'min' ? true : (jitter === 'smooth' ? false : profile === 'gaming');
+        if (prefs.maxBitrateMbps != null) request.maxBitrateMbps = prefs.maxBitrateMbps;
+        else if (profile === 'quality') request.maxBitrateMbps = 80;
+      }
       if (host.supportsQualityMode) request.dataSaver = Boolean(prefs.dataSaver);
+      else if (prefs.maxBitrateMbps != null) request.maxBitrateMbps = prefs.maxBitrateMbps;
       else if (prefs.dataSaver) request.maxBitrateMbps = 3;
       if (prefs.codec !== 'auto') request.codec = prefs.codec;
       if (offerMeta.hdr && !prefs.dataSaver) {
         request.hdr = true;
         if (prefs.codec === 'auto') request.preferredCodec = 'H265';
-      } else if (autoAV1) request.preferredCodec = 'AV1';
-      else if (autoHEVC) request.preferredCodec = 'H265';
+      } else if (autoAV1 && prefs.encoder !== 'vaapi' && prefs.encoder !== 'sw') request.preferredCodec = 'AV1';
+      else if (autoHEVC && prefs.encoder !== 'sw') request.preferredCodec = 'H265';
       else if (hevcAutoFallback && prefs.codec === 'auto') request.preferredCodec = 'H264';
       if (offerMeta?.hevcLevel) request.hevcLevel = offerMeta.hevcLevel;
       if (switchDirection) request.switchDirection = true;

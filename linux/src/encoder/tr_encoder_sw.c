@@ -59,6 +59,8 @@ typedef struct {
     uint32_t height;
     uint32_t fps;
     uint32_t bitrate_bps;
+    tr_stream_profile_t profile;
+    tr_encoder_preset_t preset;
     int64_t frame_idx;
 
     uint8_t *i420_buf;
@@ -208,7 +210,8 @@ static bool x264_load(tr_x264_lib_t *l) {
 static void x264_apply_bitrate_params(tr_sw_ctx_t *enc, uint32_t bitrate_bps) {
     uint32_t kbps = bitrate_bps / 1000U;
     if (kbps < 200U) kbps = 200U;
-    uint32_t vbv_buf = kbps / 2U;
+    uint32_t vbv_buf = (enc->profile == TR_STREAM_PROFILE_GAMING) ? (kbps / 4U) :
+                       (enc->profile == TR_STREAM_PROFILE_QUALITY) ? kbps : (kbps / 2U);
     if (vbv_buf < 200U) vbv_buf = 200U;
 
     char br_str[32];
@@ -226,8 +229,19 @@ static bool x264_init(tr_sw_ctx_t *enc, const tr_encoder_cfg_t *cfg) {
         return false;
     }
 
+    const char *x264_preset = "ultrafast";
+    if (enc->preset == TR_ENCODER_PRESET_P3 || enc->preset == TR_ENCODER_PRESET_P4) {
+        x264_preset = "superfast";
+    } else if (enc->preset >= TR_ENCODER_PRESET_P5 && enc->preset <= TR_ENCODER_PRESET_P7) {
+        x264_preset = ((uint64_t)enc->width * (uint64_t)enc->height <= 1920ULL * 1080ULL)
+            ? "veryfast" : "superfast";
+    } else if (enc->preset == TR_ENCODER_PRESET_AUTO && enc->profile == TR_STREAM_PROFILE_QUALITY) {
+        x264_preset = ((uint64_t)enc->width * (uint64_t)enc->height <= 1920ULL * 1080ULL)
+            ? "veryfast" : "superfast";
+    }
+
     memset(&enc->x264_param, 0, sizeof(enc->x264_param));
-    if (enc->x264_lib.param_default_preset(&enc->x264_param, "ultrafast", "zerolatency") != 0) {
+    if (enc->x264_lib.param_default_preset(&enc->x264_param, x264_preset, "zerolatency") != 0) {
         x264_unload(&enc->x264_lib);
         return false;
     }
@@ -438,7 +452,9 @@ static bool wels_init(tr_sw_ctx_t *enc, const tr_encoder_cfg_t *cfg) {
     p->fMaxFrameRate = (float)enc->fps;
     p->iTemporalLayerNum = 1;
     p->iSpatialLayerNum = 1;
-    p->iComplexityMode = TR_WELS_COMPLEXITY_LOW;
+    bool wels_quality = (enc->preset >= TR_ENCODER_PRESET_P5 && enc->preset <= TR_ENCODER_PRESET_P7) ||
+                        (enc->preset == TR_ENCODER_PRESET_AUTO && enc->profile == TR_STREAM_PROFILE_QUALITY);
+    p->iComplexityMode = wels_quality ? TR_WELS_COMPLEXITY_MEDIUM : TR_WELS_COMPLEXITY_LOW;
     p->uiIntraPeriod = 0;
     p->eSpsPpsIdStrategy = TR_WELS_SPS_PPS_CONSTANT_ID;
     p->bPrefixNalAddingCtrl = false;
@@ -448,7 +464,7 @@ static bool wels_init(tr_sw_ctx_t *enc, const tr_encoder_cfg_t *cfg) {
     p->iMultipleThreadIdc = (unsigned short)sw_thread_count();
     p->bEnableDenoise = false;
     p->bEnableBackgroundDetection = false;
-    p->bEnableAdaptiveQuant = false;
+    p->bEnableAdaptiveQuant = wels_quality;
     p->bEnableFrameCroppingFlag = true;
     p->bEnableSceneChangeDetect = false;
 
@@ -662,6 +678,8 @@ void *tr_sw_create(const tr_encoder_cfg_t *cfg, tr_packet_cb on_pkt, void *userd
     enc->height = (cfg->height > 1U) ? (cfg->height & ~1U) : 2U;
     enc->fps = (cfg->fps > 0U && cfg->fps <= 240U) ? cfg->fps : 60U;
     enc->bitrate_bps = clamp_bitrate_bps(cfg->bitrate_bps ? cfg->bitrate_bps : 4000000U);
+    enc->profile = cfg->profile;
+    enc->preset = cfg->preset;
 
     if (ensure_i420_planes(enc, enc->width, enc->height) != 0 ||
         ensure_bs_buf(enc, 256U * 1024U) != 0) {

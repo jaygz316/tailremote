@@ -56,6 +56,8 @@ typedef struct tr_nvenc_ctx {
 
     tr_codec_t      codec;
     bool            hdr;
+    tr_stream_profile_t profile;
+    tr_encoder_preset_t preset;
     uint32_t        width;
     uint32_t        height;
     uint32_t        fps;

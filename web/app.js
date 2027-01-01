@@ -10,6 +10,7 @@ import { installMobileUI } from './mobile-ui.js';
 import { installPanels } from './panels.js';
 import { $, initOverlay } from './overlay.js';
 import { initSession } from './session.js';
+import { normalizeStreamPrefs, profileLabelKey, resolveStreamPayload } from './stream-profiles.js';
 
 function measureViewerHz() {
   return new Promise((resolve) => {
@@ -51,7 +52,14 @@ function measureViewerHz() {
 }
 
 const DEFAULTS = {
+  profile: 'auto',
   dataSaver: false,
+  encoder: 'auto',
+  encoderPreset: 'auto',
+  fpsLimit: null,
+  maxBitrateMbps: null,
+  jitterBuffer: 'auto',
+  hdrMode: 'auto',
   audio: true,
   touch: 'mouse',
   view: 'fit',
@@ -114,11 +122,11 @@ function startViewer() {
     return rawHost >= 110 ? 120 : rawHost >= 82 ? 90 : 60;
   }
   function streamMode(p = prefs) {
-    const dataSaver = Boolean(p?.dataSaver);
-    return {
-      fps: dataSaver ? 30 : Math.min(hostRefreshTier(), viewerHz),
-      ...(host?.supportsQualityMode ? { dataSaver } : { updateBitrate: true, maxBitrateMbps: dataSaver ? 3 : null }),
-    };
+    return resolveStreamPayload(p, {
+      host,
+      hostRefreshTier: hostRefreshTier(),
+      viewerHz,
+    });
   }
 
   let streamQueue = Promise.resolve();
@@ -162,6 +170,7 @@ function startViewer() {
       document.visibilityState === 'visible' &&
       Boolean(display && prefs) &&
       !prefs.dataSaver &&
+      prefs.fpsLimit == null &&
       viewerHz < hostRefreshTier()
     );
   }
@@ -225,7 +234,8 @@ function startViewer() {
     const curH = isWin ? (display.pixelHeight || display.height) : display.height;
     const mismatch = !phoneViewer && (curW !== target.width || curH !== target.height);
     $('displayMismatchDot').hidden = !mismatch;
-    setLabel('qualityButton', prefs.dataSaver ? t('panel.dataSaver') : t('panel.auto'));
+    const activeProfile = prefs.profile || (prefs.dataSaver ? 'saver' : 'auto');
+    setLabel('qualityButton', t(profileLabelKey(activeProfile)));
     $('qualityButton').title = t('toolbar.streamTitle');
   }
 
@@ -462,6 +472,8 @@ function startViewer() {
     if (!isSelectionCurrent(generation)) return;
     const prevSession = getCurrent();
     const prevCodec = prefs?.codec;
+    const prevEncoder = prefs?.encoder;
+    const prevHdrMode = prefs?.hdrMode;
     display = next;
     syncCursorBaked();
     let saved = {};
@@ -469,17 +481,8 @@ function startViewer() {
       const parsed = JSON.parse(readStorage('localStorage', prefKey()) || '{}');
       if (parsed && typeof parsed === 'object') saved = parsed;
     } catch {}
-    prefs = Object.fromEntries(Object.entries(DEFAULTS).map(([key, value]) => [key, saved[key] ?? value]));
-    if (saved.dataSaver === undefined) {
-      const oldBitrate = String(saved.maxBitrate ?? '');
-      prefs.dataSaver = oldBitrate === '1' || oldBitrate === '6' || (typeof saved.fps === 'number' && saved.fps <= 30);
-    } else {
-      prefs.dataSaver = Boolean(prefs.dataSaver);
-    }
-    prefs.codec = debugCodec ?? (['auto', 'AV1', 'H265', 'H264'].includes(saved.codec) ? saved.codec : 'auto');
+    prefs = normalizeStreamPrefs(saved, DEFAULTS, host, debugCodec);
     prefs.fps = streamMode(prefs).fps;
-    const hostCodecs = Array.isArray(host.codecs) ? host.codecs : [];
-    if (prefs.codec !== 'auto' && !hostCodecs.includes(prefs.codec)) prefs.codec = 'auto';
     save();
     writeStorage('localStorage', 'tailremote.lastDisplay', display.id);
     const path = '/display/' + encodeURIComponent(display.id) + location.search;
@@ -504,6 +507,8 @@ function startViewer() {
       prevSession.pc?.connectionState === 'connected' &&
       !overlay.hostUpdating &&
       prevCodec === prefs.codec &&
+      prevEncoder === prefs.encoder &&
+      prevHdrMode === prefs.hdrMode &&
       !session.hdrChanged() &&
       !(prefs.audio && !prevSession.audio) &&
       sameOfferMaxSize(prevSession.offerMaxSize, resolveOfferMaxSize(touchViewer, display, Boolean(prefs.dataSaver)));
@@ -628,6 +633,7 @@ function startViewer() {
   $('dataSaverButton').onclick = () => {
     if (overlay.hostUpdating || !display || !prefs) return;
     session.resetStartupRecovery();
+    prefs.profile = 'saver';
     prefs.dataSaver = true;
     prefs.fps = streamMode(prefs).fps;
     save();
@@ -716,6 +722,7 @@ function startViewer() {
     getCurrent,
     save,
     streamMode,
+    hostRefreshTier,
     enqueueStreamUpdate,
     selectDisplay,
     beginSelection,

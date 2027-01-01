@@ -66,6 +66,11 @@ typedef struct tr_session {
     atomic_uchar cursor_shape;
     bool audio_enabled;
     tr_codec_t codec;
+    tr_encoder_backend_t preferred_backend;
+    tr_stream_profile_t stream_profile;
+    tr_encoder_preset_t encoder_preset;
+    bool low_latency;
+    bool enc_reinit_needed;
     bool hdr_requested;
     bool hdr;
     tr_capture_limits_t capture_limits;
@@ -256,7 +261,13 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
 
 /* tr_host_sessions.c */
 bool tr_host_parse_valid_fps(const tr_jv_t *v, int *out);
-bool tr_host_parse_budget(const tr_jv_t *body, bool enabled, tr_video_budget_t *budget);
+bool tr_host_parse_profile(const tr_jv_t *v, tr_stream_profile_t *out);
+bool tr_host_parse_encoder_backend(const tr_jv_t *v, tr_encoder_backend_t *out);
+bool tr_host_parse_encoder_preset(const tr_jv_t *v, tr_encoder_preset_t *out);
+const char *tr_host_profile_name(tr_stream_profile_t p);
+const char *tr_host_preset_name(tr_encoder_preset_t p);
+bool tr_host_parse_budget(const tr_jv_t *body, bool enabled, tr_stream_profile_t profile,
+                          tr_video_budget_t *budget);
 void tr_host_update_limit(tr_session_t *s, uint32_t width, uint32_t height);
 void tr_host_handle_control_state(tr_host_t *host, tailhttp_conn_t *conn,
                                   const tailhttp_req_t *req, bool is_direct_req);

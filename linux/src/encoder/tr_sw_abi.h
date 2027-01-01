@@ -84,6 +84,7 @@ typedef void (*pfn_x264_encoder_close)(tr_x264_t *enc);
 #define TR_WELS_USAGE_CAMERA_REAL_TIME 0
 #define TR_WELS_RC_BITRATE_MODE 1
 #define TR_WELS_COMPLEXITY_LOW 0
+#define TR_WELS_COMPLEXITY_MEDIUM 1
 #define TR_WELS_SPS_PPS_CONSTANT_ID 0
 #define TR_WELS_SM_SINGLE_SLICE 0
 #define TR_WELS_LOG_QUIET 0

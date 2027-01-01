@@ -60,6 +60,8 @@ bool tr_stylus_uinput_available(void) { return false; }
 bool tr_encoder_supports_hdr10(void) { return false; }
 bool tr_encoder_supports_hevc(void) { return false; }
 bool tr_encoder_supports_av1(void) { return false; }
+void tr_encoder_probe_backends(tr_encoder_backends_t *out) { if (out) memset(out, 0, sizeof(*out)); }
+const char *tr_host_profile_name(tr_stream_profile_t p) { (void)p; return "auto"; }
 bool tr_kde_window_pull_available(void) { return false; }
 void tr_host_handle_metrics(tr_host_t *host, tailhttp_conn_t *conn) {
     (void)host;

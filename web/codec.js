@@ -451,17 +451,19 @@ export async function setViewerOffer(pc, display, fps, codec, preferHdr = false,
   return acceptedVideo();
 }
 
-export function createJitterBufferController(pc, isActive, nav = typeof navigator !== 'undefined' ? navigator : null) {
+export function createJitterBufferController(pc, isActive, nav = typeof navigator !== 'undefined' ? navigator : null, getMode = () => 'auto') {
   if (isWebKit(nav)) {
     return {
       setReceiver() {},
       start() {},
+      refresh() {},
       stop() {},
     };
   }
   let videoReceiver = null;
   let videoTargetMs;
   let desiredVideoMs;
+  let lastRttMs = null;
   let timer = null;
   const applyVideo = (ms) => {
     desiredVideoMs = ms;
@@ -473,6 +475,23 @@ export function createJitterBufferController(pc, isActive, nav = typeof navigato
       if ('jitterBufferTarget' in videoReceiver) videoReceiver.jitterBufferTarget = ms;
     } catch {}
     videoTargetMs = ms;
+  };
+  const applyForMode = (rttMs) => {
+    const mode = getMode ? getMode() : 'auto';
+    if (mode === 'min') {
+      applyVideo(rttMs !== null && rttMs >= 40 ? 10 : 0);
+      return;
+    }
+    if (mode === 'smooth') {
+      applyVideo(rttMs !== null && rttMs >= 80 ? 80 : 40);
+      return;
+    }
+    if (rttMs !== null) {
+      if (rttMs >= 80) applyVideo(50);
+      else if (rttMs >= 20) applyVideo(30);
+      else if (rttMs < 3) applyVideo(0);
+      else if (rttMs < 15) applyVideo(null);
+    }
   };
   const stop = () => {
     if (timer) {
@@ -486,13 +505,8 @@ export function createJitterBufferController(pc, isActive, nav = typeof navigato
       const report = await pc.getStats();
       if (!isActive()) return;
       const pair = findSelectedCandidatePair(report);
-      const rttMs = Number.isFinite(pair?.currentRoundTripTime) ? pair.currentRoundTripTime * 1000 : null;
-      if (rttMs !== null) {
-        if (rttMs >= 80) applyVideo(50);
-        else if (rttMs >= 20) applyVideo(30);
-        else if (rttMs < 3) applyVideo(0);
-        else if (rttMs < 15) applyVideo(null);
-      }
+      lastRttMs = Number.isFinite(pair?.currentRoundTripTime) ? pair.currentRoundTripTime * 1000 : null;
+      applyForMode(lastRttMs);
     } catch {}
   };
   const schedule = (delayMs, step = 0) => {
@@ -511,6 +525,10 @@ export function createJitterBufferController(pc, isActive, nav = typeof navigato
       if (videoReceiver && desiredVideoMs !== undefined) applyVideo(desiredVideoMs);
     },
     start() { schedule(200, 0); },
+    refresh() {
+      applyForMode(lastRttMs);
+      if (isActive() && pc.connectionState === 'connected') void probe();
+    },
     stop,
   };
 }

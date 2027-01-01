@@ -401,6 +401,34 @@ int main(void) {
     printf("[test_nvenc_hw] TailRTC AV1 packetize PASS (rtp_pkts=%d)\n", rpkts);
 
     tr_nvenc_destroy(enc);
+
+    /* Profile smoke checks: Gaming (P1) and Quality (P6/low-latency) */
+    for (int pi = 0; pi < 2; pi++) {
+        tr_stream_profile_t prof = (pi == 0) ? TR_STREAM_PROFILE_GAMING : TR_STREAM_PROFILE_QUALITY;
+        const char *pname = (pi == 0) ? "gaming" : "quality";
+        pkt_cap_t *pcap = (pkt_cap_t *)calloc(1, sizeof(*pcap));
+        HW_CHECK(pcap != NULL);
+        tr_encoder_cfg_t pcfg = {
+            .codec = TR_CODEC_HEVC,
+            .hdr = false,
+            .width = w,
+            .height = h,
+            .fps = 60,
+            .bitrate_bps = (pi == 0) ? 15000000u : 40000000u,
+            .profile = prof,
+            .preset = TR_ENCODER_PRESET_AUTO,
+        };
+        void *penc = tr_nvenc_create(&pcfg, on_hw_pkt, pcap);
+        HW_CHECK(penc != NULL);
+        int prc = tr_nvenc_encode(penc, &frame, true);
+        HW_CHECK(prc == 0);
+        HW_CHECK(pcap->count >= 1 && pcap->first_len > 0 && pcap->got_keyframe);
+        printf("[test_nvenc_hw] NVENC HEVC profile=%s PASS (pkts=%d, bytes=%zu)\n",
+               pname, pcap->count, pcap->first_len);
+        tr_nvenc_destroy(penc);
+        free(pcap);
+    }
+
     free(cap);
     free(img);
 

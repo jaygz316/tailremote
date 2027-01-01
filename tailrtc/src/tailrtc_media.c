@@ -112,6 +112,16 @@ void tailrtc_update_playout_delay(tailrtc_t *rtc, double rtt_ms)
     if (!rtc) return;
     uint64_t now_us = tailrtc_now_us();
     double eff_rtt = (rtt_ms > 0.0) ? rtt_ms : rtc->io_rtt_ms;
+    if (atomic_load_explicit(&rtc->low_latency_mode, memory_order_acquire) != 0) {
+        rtc->playout_elevated = 0;
+        if ((eff_rtt <= 0.0 || eff_rtt < 15.0) && !is_path_impaired(rtc, now_us)) {
+            tailrtc_rtp_sender_set_playout_delay_bounds(&rtc->rtp_sender, 0u, 0u);
+        } else {
+            unsigned max_10ms = is_path_impaired(rtc, now_us) ? 4u : ((eff_rtt < 40.0) ? 1u : 2u);
+            tailrtc_rtp_sender_set_playout_delay_bounds(&rtc->rtp_sender, 0u, max_10ms);
+        }
+        return;
+    }
     if (atomic_load_explicit(&rtc->audio_enabled, memory_order_acquire) &&
         rtc->last_audio_send_us > 0 && now_us - rtc->last_audio_send_us <= 2000000ULL) {
         if (rtc->bwe.qdelay_ms >= 20.0 || is_path_impaired_within(rtc, now_us, 10000000ULL)) {

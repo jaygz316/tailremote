@@ -46,6 +46,8 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
     bool local = tr_host_is_local_request(host, req, is_direct_req);
     bool av1 = tr_encoder_supports_av1();
     bool hevc = tr_encoder_supports_hevc();
+    tr_encoder_backends_t eb;
+    tr_encoder_probe_backends(&eb);
     bool cap_vdisp = tr_capture_supports_virtual_display();
     bool cap_modes = cap_vdisp;
     if (!cap_vdisp && backend == TR_CAPTURE_BACKEND_PORTAL) {
@@ -80,6 +82,15 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
     if (hevc) tr_jb_str(&jb, "H265");
     tr_jb_str(&jb, "H264");
     tr_jb_arr_end(&jb);
+
+    tr_jb_kv_arr_begin(&jb, "encoders");
+    if (eb.nvenc) tr_jb_str(&jb, "nvenc");
+    if (eb.vaapi) tr_jb_str(&jb, "vaapi");
+    if (eb.sw) tr_jb_str(&jb, "sw");
+    tr_jb_arr_end(&jb);
+
+    tr_jb_kv_bool(&jb, "supportsStreamProfiles", true);
+    tr_jb_kv_uint(&jb, "maxBitrateMbps", 100u);
 
     if (host->tailvision) tr_jb_kv_bool(&jb, "supportsQualityMode", true);
     tr_jb_kv_bool(&jb, "sameDevice", local && !host->cfg.allow_local_offer);
@@ -152,6 +163,7 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
         tr_jb_kv_uint(&jb, "height", frame_h);
         tr_jb_kv_int(&jb, "fps", s->fps);
         if (host->tailvision) tr_jb_kv_bool(&jb, "dataSaver", s->budget.data_saver);
+        tr_jb_kv_str(&jb, "profile", tr_host_profile_name(s->stream_profile));
         tr_jb_kv_uint(&jb, "framesEncoded", atomic_load(&s->frames_encoded));
         if (backend[0]) tr_jb_kv_str(&jb, "encoder", backend);
         tr_jb_kv_str(&jb, "capture", atomic_load(&s->capture_dmabuf) ? "dmabuf" : "shm");

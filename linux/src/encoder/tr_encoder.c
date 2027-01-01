@@ -45,6 +45,7 @@ extern bool tr_sw_supports_hevc(void);
 extern bool tr_sw_probe(bool *has_h264, bool *has_hevc, char *vendor_out, size_t vendor_cap);
 
 typedef struct tr_encoder_ops {
+    tr_encoder_backend_t kind;
     void *(*create)(const tr_encoder_cfg_t *cfg, tr_packet_cb on_pkt, void *userdata);
     int (*encode)(void *ctx, const tr_frame_t *frame, bool force_idr);
     int (*set_bitrate)(void *ctx, uint32_t bitrate_bps);
@@ -54,6 +55,7 @@ typedef struct tr_encoder_ops {
 } tr_encoder_ops_t;
 
 static const tr_encoder_ops_t k_nvenc_ops = {
+    .kind          = TR_ENCODER_BACKEND_NVENC,
     .create        = tr_nvenc_create,
     .encode        = tr_nvenc_encode,
     .set_bitrate   = tr_nvenc_set_bitrate,
@@ -64,6 +66,7 @@ static const tr_encoder_ops_t k_nvenc_ops = {
 
 #ifdef TAILREMOTE_HAS_VAAPI
 static const tr_encoder_ops_t k_vaapi_ops = {
+    .kind          = TR_ENCODER_BACKEND_VAAPI,
     .create        = tr_vaapi_create,
     .encode        = tr_vaapi_encode,
     .set_bitrate   = tr_vaapi_set_bitrate,
@@ -74,6 +77,7 @@ static const tr_encoder_ops_t k_vaapi_ops = {
 #endif
 
 static const tr_encoder_ops_t k_sw_ops = {
+    .kind          = TR_ENCODER_BACKEND_SW,
     .create        = tr_sw_create,
     .encode        = tr_sw_encode,
     .set_bitrate   = tr_sw_set_bitrate,
@@ -151,7 +155,32 @@ tr_encoder_t *tr_encoder_create(const tr_encoder_cfg_t *cfg,
     }
 
     size_t count = sizeof(k_backends) / sizeof(k_backends[0]);
+    size_t tried = SIZE_MAX;
+    if (cfg->preferred_backend != TR_ENCODER_BACKEND_AUTO) {
+        for (size_t i = 0; i < count; i++) {
+            if (k_backends[i]->kind != cfg->preferred_backend) continue;
+            tried = i;
+            void *impl = k_backends[i]->create(cfg, on_pkt, userdata);
+            if (impl) {
+                tr_encoder_t *enc = (tr_encoder_t *)calloc(1, sizeof(*enc));
+                if (!enc) {
+                    k_backends[i]->destroy(impl);
+                    return NULL;
+                }
+                enc->ops         = k_backends[i];
+                enc->impl        = impl;
+                enc->backend_idx = i;
+                enc->cfg         = *cfg;
+                enc->on_pkt      = on_pkt;
+                enc->userdata    = userdata;
+                return enc;
+            }
+            break;
+        }
+    }
+
     for (size_t i = 0; i < count; i++) {
+        if (i == tried) continue;
         void *impl = k_backends[i]->create(cfg, on_pkt, userdata);
         if (impl) {
             tr_encoder_t *enc = (tr_encoder_t *)calloc(1, sizeof(*enc));
@@ -275,6 +304,83 @@ bool tr_encoder_supports_dmabuf(tr_codec_t codec, bool hdr) {
 #endif
 }
 
+bool tr_encoder_supports_dmabuf_for_backend(tr_encoder_backend_t backend, tr_codec_t codec, bool hdr) {
+    if (backend == TR_ENCODER_BACKEND_AUTO) {
+        return tr_encoder_supports_dmabuf(codec, hdr);
+    }
+    if (backend == TR_ENCODER_BACKEND_SW) {
+        return false;
+    }
+    if (hdr && codec != TR_CODEC_HEVC) {
+        return false;
+    }
+    if (backend == TR_ENCODER_BACKEND_NVENC) {
+        return tr_nvenc_supports_codec(codec) && tr_nvenc_supports_dmabuf(codec, hdr);
+    }
+    if (backend == TR_ENCODER_BACKEND_VAAPI) {
+        if (codec == TR_CODEC_AV1) {
+            return false;
+        }
+#ifdef TAILREMOTE_HAS_VAAPI
+        return tr_vaapi_supports_dmabuf(codec, hdr);
+#else
+        return false;
+#endif
+    }
+    return false;
+}
+
+static tr_encoder_backends_t probe_backends_uncached(void) {
+    tr_encoder_backends_t b;
+    memset(&b, 0, sizeof(b));
+    if (tr_nvenc_probe(&b.nvenc_h264, &b.nvenc_hevc, &b.nvenc_av1)) {
+        b.nvenc = b.nvenc_h264 || b.nvenc_hevc || b.nvenc_av1;
+    }
+#ifdef TAILREMOTE_HAS_VAAPI
+    char va_vendor[64] = {0};
+    if (tr_vaapi_probe(&b.vaapi_h264, &b.vaapi_hevc, va_vendor, sizeof(va_vendor))) {
+        b.vaapi = b.vaapi_h264 || b.vaapi_hevc;
+    }
+#endif
+    char sw_vendor[64] = {0};
+    bool sw_hevc = false;
+    if (tr_sw_probe(&b.sw_h264, &sw_hevc, sw_vendor, sizeof(sw_vendor))) {
+        b.sw = b.sw_h264;
+    }
+    return b;
+}
+
+#ifndef TR_SW_TEST_HOOKS
+static pthread_once_t g_backends_probe_once = PTHREAD_ONCE_INIT;
+static tr_encoder_backends_t g_backends_cached;
+
+static void probe_backends_once(void) {
+    g_backends_cached = probe_backends_uncached();
+}
+#endif
+
+void tr_encoder_probe_backends(tr_encoder_backends_t *out) {
+    if (!out) {
+        return;
+    }
+#ifdef TR_SW_TEST_HOOKS
+    *out = probe_backends_uncached();
+#else
+    pthread_once(&g_backends_probe_once, probe_backends_once);
+    *out = g_backends_cached;
+#endif
+    if (atomic_load(&g_hevc_runtime_disabled)) {
+        out->nvenc_hevc = false;
+        out->vaapi_hevc = false;
+    }
+    if (atomic_load(&g_av1_runtime_disabled)) {
+        out->nvenc_av1 = false;
+    }
+    out->nvenc = out->nvenc_h264 || out->nvenc_hevc || out->nvenc_av1;
+    out->vaapi = out->vaapi_h264 || out->vaapi_hevc;
+    out->sw = out->sw_h264;
+}
+
 void tr_encoder_probe(tr_encoder_probe_t *out) {
     if (!out) {
         return;
@@ -310,6 +416,7 @@ void tr_encoder_probe(tr_encoder_probe_t *out) {
 #ifdef TR_SW_TEST_HOOKS
 void tr_encoder_test_reset_runtime(void) {
     atomic_store(&g_hevc_runtime_disabled, false);
+    atomic_store(&g_av1_runtime_disabled, false);
 }
 #endif
 

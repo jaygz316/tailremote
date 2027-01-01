@@ -36,6 +36,7 @@ static void copy_str(char *dst, size_t dst_cap, const char *src, size_t src_len)
 typedef struct sdp_pt_entry_s {
     int is_h264;
     int is_h265;
+    int is_av1;
     int is_rtx;
     uint8_t pt;
     int rtx_apt; /* -1 if unset */
@@ -607,6 +608,9 @@ int tailrtc_sdp_parse_offer_ex(const char *sdp, const char *preferred_codec, tai
                                str_eq_ci(codec_clock, "HEVC/90000")) {
                         pt_table[pt].is_h265 = 1;
                         pt_table[pt].pt = (uint8_t)pt;
+                    } else if (str_eq_ci(codec_clock, "AV1/90000")) {
+                        pt_table[pt].is_av1 = 1;
+                        pt_table[pt].pt = (uint8_t)pt;
                     } else if (str_eq_ci(codec_clock, "rtx/90000")) {
                         pt_table[pt].is_rtx = 1;
                         pt_table[pt].pt = (uint8_t)pt;
@@ -650,8 +654,11 @@ int tailrtc_sdp_parse_offer_ex(const char *sdp, const char *preferred_codec, tai
 
     int prefer_main10 = 0;
     int want_h265 = 0;
+    int want_av1 = 0;
     if (preferred_codec) {
-        if (str_eq_ci(preferred_codec, "H265-MAIN10") || str_eq_ci(preferred_codec, "HEVC-MAIN10")) {
+        if (str_eq_ci(preferred_codec, "AV1")) {
+            want_av1 = 1;
+        } else if (str_eq_ci(preferred_codec, "H265-MAIN10") || str_eq_ci(preferred_codec, "HEVC-MAIN10")) {
             prefer_main10 = 1;
             want_h265 = 1;
         } else if (str_eq_ci(preferred_codec, "H265") || str_eq_ci(preferred_codec, "HEVC")) {
@@ -659,11 +666,13 @@ int tailrtc_sdp_parse_offer_ex(const char *sdp, const char *preferred_codec, tai
         }
     }
 
-    /* Find best H.264 (packetization-mode=1) and best H.265 candidates */
+    /* Find best H.264 (packetization-mode=1), H.265, and AV1 candidates */
     int best_h264_pt = -1;
     int best_h264_score = -1;
     int best_h265_pt = -1;
     int best_h265_score = -1;
+    int best_av1_pt = -1;
+    int best_av1_score = -1;
 
     for (int pt = 0; pt < 128; pt++) {
         if (pt_table[pt].is_h264 && pt_table[pt].packetization_mode == 1) {
@@ -680,10 +689,24 @@ int tailrtc_sdp_parse_offer_ex(const char *sdp, const char *preferred_codec, tai
                 best_h265_pt = pt;
             }
         }
+        if (pt_table[pt].is_av1) {
+            int s = 100;
+            if (strstr(pt_table[pt].raw_fmtp, "profile=0") != NULL ||
+                pt_table[pt].raw_fmtp[0] == '\0') {
+                s += 500;
+            }
+            if (best_av1_pt < 0 || s > best_av1_score) {
+                best_av1_score = s;
+                best_av1_pt = pt;
+            }
+        }
     }
 
     int chosen_pt = -1;
-    if (want_h265 && best_h265_pt >= 0) {
+    if (want_av1 && best_av1_pt >= 0) {
+        chosen_pt = best_av1_pt;
+        out->video_codec = TAILRTC_CODEC_AV1;
+    } else if (want_h265 && best_h265_pt >= 0) {
         chosen_pt = best_h265_pt;
         out->video_codec = TAILRTC_CODEC_H265;
     } else if (best_h264_pt >= 0) {
@@ -692,6 +715,9 @@ int tailrtc_sdp_parse_offer_ex(const char *sdp, const char *preferred_codec, tai
     } else if (best_h265_pt >= 0) {
         chosen_pt = best_h265_pt;
         out->video_codec = TAILRTC_CODEC_H265;
+    } else if (best_av1_pt >= 0) {
+        chosen_pt = best_av1_pt;
+        out->video_codec = TAILRTC_CODEC_AV1;
     } else {
         return -2;
     }

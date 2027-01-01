@@ -660,9 +660,11 @@ int tailrtc_renegotiate_offer(tailrtc_t *rtc,
     }
 
     const char *pref = rtc->offer.has_video
-        ? (rtc->offer.video_codec == TAILRTC_CODEC_H265
-            ? (rtc->offer.h265_profile_id == 2 ? "H265-MAIN10" : "H265")
-            : "H264")
+        ? (rtc->offer.video_codec == TAILRTC_CODEC_AV1
+            ? "AV1"
+            : rtc->offer.video_codec == TAILRTC_CODEC_H265
+                ? (rtc->offer.h265_profile_id == 2 ? "H265-MAIN10" : "H265")
+                : "H264")
         : (rtc->preferred_codec[0] ? rtc->preferred_codec : NULL);
     tailrtc_sdp_offer_t new_offer;
     if (tailrtc_sdp_parse_offer_ex(offer_sdp, pref, &new_offer) != 0) {

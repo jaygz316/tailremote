@@ -767,12 +767,105 @@ static void test_playout_delay_rtt_wire_extension(void)
     free(cap);
 }
 
+static void test_av1_packetization(void)
+{
+    tailrtc_rtp_sender_t sender;
+    tailrtc_rtp_sender_init(&sender, 0x55667788u, 120u, 1180u);
+
+    cap_ctx_t *cap = (cap_ctx_t *)calloc(1, sizeof(*cap));
+    CHECK(cap != NULL);
+    tailrtc_slab_init(&cap->slab);
+
+    /* 1. Build an AV1 keyframe with TD (stripped) + SeqHdr (size field stripped) + PADDING (stripped) + small Frame OBU */
+    uint8_t kf_buf[64];
+    size_t k = 0;
+    kf_buf[k++] = (uint8_t)((2u << 3) | 0x02u); /* TD, has_size=1 */
+    kf_buf[k++] = 0u;                          /* size=0 */
+    kf_buf[k++] = (uint8_t)((1u << 3) | 0x02u); /* SEQ_HDR, has_size=1 */
+    kf_buf[k++] = 5u;
+    for (int i = 0; i < 5; i++) kf_buf[k++] = (uint8_t)(0x10 + i);
+    kf_buf[k++] = (uint8_t)((15u << 3) | 0x02u); /* PADDING, has_size=1 */
+    kf_buf[k++] = 3u;
+    kf_buf[k++] = 0xAAu; kf_buf[k++] = 0xBBu; kf_buf[k++] = 0xCCu;
+    kf_buf[k++] = (uint8_t)((6u << 3) | 0x02u); /* FRAME, has_size=1 */
+    kf_buf[k++] = 8u;
+    for (int i = 0; i < 8; i++) kf_buf[k++] = (uint8_t)(0x20 + i);
+
+    tailrtc_video_frame_t vf;
+    memset(&vf, 0, sizeof(vf));
+    vf.codec = TAILRTC_CODEC_AV1;
+    vf.data = kf_buf;
+    vf.len = k;
+    vf.rtp_timestamp_90khz = 90000u;
+    vf.is_keyframe = 1;
+
+    CHECK(tailrtc_av1_packet_count(&vf, 1180u) == 1u);
+    CHECK(tailrtc_video_frame_packet_count(&sender, &vf) == 1u);
+    int pkts = tailrtc_av1_packetize_frame(&sender, &vf, test_acquire, test_commit, cap);
+    CHECK(pkts == 1 && cap->count == 1);
+    CHECK((cap->pkts[0][1] & 0x80u) == 0x80u); /* M=1 */
+    CHECK((cap->pkts[0][1] & 0x7Fu) == 120u);
+    /* Agg header: Z=0, Y=0, W=0, N=1 -> 0x08 */
+    CHECK(cap->pkts[0][12] == 0x08u);
+    /* First element length = 1 + 5 = 6 (SeqHdr stripped of has_size and size byte) */
+    CHECK(cap->pkts[0][13] == 6u);
+    CHECK(cap->pkts[0][14] == (uint8_t)(1u << 3)); /* has_size=0 */
+    CHECK(memcmp(cap->pkts[0] + 15, kf_buf + 4, 5) == 0);
+    /* Second element (last, no length prefix): 1 + 8 = 9 bytes */
+    CHECK(cap->pkts[0][20] == (uint8_t)(6u << 3)); /* has_size=0 */
+    CHECK(memcmp(cap->pkts[0] + 21, kf_buf + 16, 8) == 0);
+    CHECK(cap->lens[0] == 29u);
+
+    /* 2. Large OBU (2600-byte payload, 2-byte LEB128 size) fragmented across 3 packets */
+    uint8_t big_buf[4 + 2600];
+    big_buf[0] = (uint8_t)((6u << 3) | 0x02u); /* FRAME, has_size=1 */
+    big_buf[1] = (uint8_t)((2600u & 0x7Fu) | 0x80u);
+    big_buf[2] = (uint8_t)(2600u >> 7);
+    for (size_t i = 0; i < 2600u; i++) {
+        big_buf[3u + i] = (uint8_t)(i & 0xFFu);
+    }
+
+    vf.data = big_buf;
+    vf.len = 3u + 2600u;
+    vf.rtp_timestamp_90khz = 93000u;
+    vf.is_keyframe = 0;
+
+    uint32_t expected_cnt = tailrtc_av1_packet_count(&vf, 1180u);
+    CHECK(expected_cnt == 3u);
+    CHECK(tailrtc_video_frame_packet_count(&sender, &vf) == expected_cnt);
+    cap->count = 0;
+    pkts = tailrtc_av1_packetize_frame(&sender, &vf, test_acquire, test_commit, cap);
+    CHECK(pkts == 3 && cap->count == 3);
+    /* Pkt 0: Z=0, Y=1, N=0 -> 0x40, M=0 */
+    CHECK(cap->pkts[0][12] == 0x40u && (cap->pkts[0][1] & 0x80u) == 0u);
+    /* Pkt 1: Z=1, Y=1, N=0 -> 0xC0, M=0 */
+    CHECK(cap->pkts[1][12] == 0xC0u && (cap->pkts[1][1] & 0x80u) == 0u);
+    /* Pkt 2: Z=1, Y=0, N=0 -> 0x80, M=1 */
+    CHECK(cap->pkts[2][12] == 0x80u && (cap->pkts[2][1] & 0x80u) == 0x80u);
+
+    /* Reassemble fragmented OBU wire bytes and verify exact match (hdr with has_size=0 + 2600-byte payload) */
+    uint8_t reasm[2601];
+    size_t rpos = 0;
+    for (int i = 0; i < 3; i++) {
+        size_t chunk = cap->lens[i] - 13u;
+        CHECK(rpos + chunk <= sizeof(reasm));
+        memcpy(reasm + rpos, cap->pkts[i] + 13u, chunk);
+        rpos += chunk;
+    }
+    CHECK(rpos == sizeof(reasm));
+    CHECK(reasm[0] == (uint8_t)(6u << 3));
+    CHECK(memcmp(reasm + 1, big_buf + 3, 2600u) == 0);
+
+    free(cap);
+}
+
 void test_media_clock_contract(void);
 
 int main(void)
 {
     test_media_clock_contract();
     test_h264_and_h265_packetization();
+    test_av1_packetization();
     test_exact_packet_count_and_atomic_admission();
     test_oversized_frame_triggers_bitrate_stepdown();
     test_slab_recovery_retries_after_debounce();

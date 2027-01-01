@@ -74,6 +74,7 @@ set(TAILRTC_SOURCES
     src/ice_stun.c
     src/srtp_wrap.c
     src/rtp_rtcp.c
+    src/rtp_av1.c
     src/bwe.c
     src/sctp.c
     src/sctp_data.c

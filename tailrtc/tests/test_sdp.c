@@ -795,6 +795,63 @@ int main(void)
         "a=rtpmap:115 rtx/90000\r\na=fmtp:115 apt=128\r\n", "H265", &offer) == 0);
     CHECK(offer.h265_profile_id == 0 && offer.rtx_pt == 0);
 
+    /* AV1 negotiation, profile=0 preference, RTX/feedback, answer, and fallback */
+    {
+        const char *av1_offer =
+            "v=0\r\n"
+            "o=- 999 2 IN IP4 127.0.0.1\r\n"
+            "s=-\r\n"
+            "t=0 0\r\n"
+            "a=group:BUNDLE 0\r\n"
+            "m=video 9 UDP/TLS/RTP/SAVPF 104 45 46 47 48\r\n"
+            "c=IN IP4 0.0.0.0\r\n"
+            "a=ice-ufrag:av1uf\r\n"
+            "a=ice-pwd:av1password123456789012\r\n"
+            "a=fingerprint:sha-256 AA:BB:CC\r\n"
+            "a=setup:actpass\r\n"
+            "a=mid:0\r\n"
+            "a=recvonly\r\n"
+            "a=rtcp-mux\r\n"
+            "a=rtpmap:104 H264/90000\r\n"
+            "a=fmtp:104 level-asymmetry-allowed=1;packetization-mode=1;profile-level-id=640032\r\n"
+            "a=rtpmap:47 AV1/90000\r\n"
+            "a=fmtp:47 level-idx=5;profile=1;tier=0\r\n"
+            "a=rtpmap:48 rtx/90000\r\n"
+            "a=fmtp:48 apt=47\r\n"
+            "a=rtpmap:45 AV1/90000\r\n"
+            "a=rtcp-fb:45 nack\r\n"
+            "a=rtcp-fb:45 nack pli\r\n"
+            "a=rtcp-fb:45 transport-cc\r\n"
+            "a=fmtp:45 level-idx=5;profile=0;tier=0\r\n"
+            "a=rtpmap:46 rtx/90000\r\n"
+            "a=fmtp:46 apt=45\r\n";
+
+        CHECK(tailrtc_sdp_parse_offer_ex(av1_offer, "AV1", &offer) == 0);
+        CHECK(offer.video_codec == TAILRTC_CODEC_AV1);
+        CHECK(offer.video_pt == 45);
+        CHECK(offer.rtx_pt == 46);
+        CHECK(offer.fb_nack == 1 && offer.fb_nack_pli == 1 && offer.fb_transport_cc == 1);
+
+        ap.offer = &offer;
+        ap.video_ssrc = 0x11112222u;
+        ap.rtx_ssrc = 0x33334444u;
+        ap.accept_audio = 0;
+        ap.accept_application = 0;
+        CHECK(tailrtc_sdp_generate_answer(&ap, answer, sizeof(answer)) == 0);
+        CHECK(strstr(answer, "m=video 40123 UDP/TLS/RTP/SAVPF 45 46\r\n") != NULL);
+        CHECK(strstr(answer, "a=rtpmap:45 AV1/90000\r\n") != NULL);
+        CHECK(strstr(answer, "a=fmtp:45 level-idx=5;profile=0;tier=0\r\n") != NULL);
+        CHECK(strstr(answer, "a=rtpmap:46 rtx/90000\r\n") != NULL);
+        CHECK(strstr(answer, "a=fmtp:46 apt=45\r\n") != NULL);
+        CHECK(strstr(answer, "a=rtcp-fb:45 nack\r\n") != NULL);
+        CHECK(strstr(answer, "a=rtcp-fb:45 transport-cc\r\n") != NULL);
+
+        /* Requesting AV1 against an H264-only offer falls back cleanly to H264 */
+        CHECK(tailrtc_sdp_parse_offer_ex(k_sample_offer, "AV1", &offer) == 0);
+        CHECK(offer.video_codec == TAILRTC_CODEC_H264);
+        CHECK(offer.video_pt == 104);
+    }
+
     printf("test_sdp: PASS\n");
     return 0;
 }

@@ -156,6 +156,15 @@ static size_t write_rtp_header(const tailrtc_rtp_sender_t *sender,
     return RTP_HDR_LEN + ext_total;
 }
 
+size_t tailrtc_rtp_write_header(const tailrtc_rtp_sender_t *sender,
+                                uint8_t *dst,
+                                int marker,
+                                uint16_t seq,
+                                uint32_t ts)
+{
+    return write_rtp_header(sender, dst, marker, seq, ts);
+}
+
 static int emit_single_nal(tailrtc_rtp_sender_t *sender,
                            const uint8_t *nal,
                            size_t nal_len,

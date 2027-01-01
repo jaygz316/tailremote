@@ -86,7 +86,8 @@ typedef struct tailrtc_sdp_offer_s {
     char h264_profile_level_id[16];
     int h264_packetization_mode;
     int h265_profile_id;
-    char video_fmtp[128]; /* raw fmtp for H.265 (or H.264) */
+    int av1_profile;
+    char video_fmtp[128]; /* raw fmtp for H.265 / H.264 / AV1 */
 
     int rtcp_mux;
     int fb_nack;
@@ -287,6 +288,12 @@ void tailrtc_rtp_sender_set_twcc(tailrtc_rtp_sender_t *sender,
 size_t tailrtc_rtp_sender_header_len(const tailrtc_rtp_sender_t *sender);
 uint8_t tailrtc_rtp_sender_twcc_offset(const tailrtc_rtp_sender_t *sender);
 size_t tailrtc_rtp_effective_max_payload(const tailrtc_rtp_sender_t *sender);
+size_t tailrtc_rtp_write_header(const tailrtc_rtp_sender_t *sender,
+                                uint8_t *dst,
+                                int marker,
+                                uint16_t seq,
+                                uint32_t ts);
+uint32_t tailrtc_av1_packet_count(const tailrtc_video_frame_t *frame, size_t max_pay);
 
 typedef struct tailrtc_nal_cursor_s {
     const uint8_t *buf;
@@ -299,6 +306,12 @@ int tailrtc_nal_next(tailrtc_nal_cursor_t *cur, const uint8_t **out_ptr, size_t 
 
 typedef uint8_t *(*tailrtc_rtp_acquire_buf_t)(void *ctx, size_t *out_cap);
 typedef int (*tailrtc_rtp_commit_buf_t)(void *ctx, size_t pkt_len);
+
+int tailrtc_av1_packetize_frame(tailrtc_rtp_sender_t *sender,
+                                const tailrtc_video_frame_t *frame,
+                                tailrtc_rtp_acquire_buf_t acquire,
+                                tailrtc_rtp_commit_buf_t commit,
+                                void *ctx);
 
 int tailrtc_h264_packetize_frame(tailrtc_rtp_sender_t *sender,
                                  const uint8_t *frame,

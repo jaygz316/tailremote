@@ -117,17 +117,31 @@ if(TAILRTC_DTLS_SERVER_ONLY)
 endif()
 if(UNIX AND NOT APPLE AND NOT TAILRTC_ENABLE_SANITIZERS)
     include(CheckCCompilerFlag)
-    set(TAILRTC_RELEASE_OPT_FLAG "-Os")
-    if((CMAKE_C_COMPILER_ID STREQUAL "GNU" AND CMAKE_C_COMPILER_VERSION VERSION_GREATER_EQUAL 12.0)
-       OR CMAKE_C_COMPILER_ID MATCHES "Clang")
-        check_c_compiler_flag("-Oz" TAILRTC_HAVE_C_OZ)
-        if(TAILRTC_HAVE_C_OZ)
-            set(TAILRTC_RELEASE_OPT_FLAG "-Oz")
-        endif()
+    set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+    set(TAILRTC_RELEASE_OPT_FLAG "-O2")
+    set(TAILRTC_HARDEN_FLAGS -fasynchronous-unwind-tables -fno-omit-frame-pointer)
+    check_c_compiler_flag("-fstack-protector-strong" TAILRTC_HAVE_STACK_PROTECTOR)
+    if(TAILRTC_HAVE_STACK_PROTECTOR)
+        list(APPEND TAILRTC_HARDEN_FLAGS -fstack-protector-strong)
+    endif()
+    check_c_compiler_flag("-fstack-clash-protection" TAILRTC_HAVE_STACK_CLASH)
+    if(TAILRTC_HAVE_STACK_CLASH)
+        list(APPEND TAILRTC_HARDEN_FLAGS -fstack-clash-protection)
     endif()
     target_compile_options(tailrtc PRIVATE
-        $<$<CONFIG:Release>:${TAILRTC_RELEASE_OPT_FLAG} -ffunction-sections -fdata-sections -fvisibility=hidden -fno-exceptions -fno-unwind-tables -fno-asynchronous-unwind-tables -fomit-frame-pointer -fno-ident -fmerge-all-constants>
+        -fPIC
+        $<$<CONFIG:Release>:${TAILRTC_RELEASE_OPT_FLAG} -ffunction-sections -fdata-sections -fvisibility=hidden -fno-exceptions -fno-ident -fmerge-all-constants ${TAILRTC_HARDEN_FLAGS}>
         $<$<AND:$<CONFIG:Release>,$<C_COMPILER_ID:GNU>>:-flto=auto>
+    )
+    set_source_files_properties(
+        src/rtp_rtcp.c
+        src/rtp_av1.c
+        src/srtp_wrap.c
+        src/bwe.c
+        src/sctp.c
+        src/sctp_data.c
+        PROPERTIES
+        COMPILE_OPTIONS "$<$<CONFIG:Release>:-O3>"
     )
     target_link_options(tailrtc INTERFACE
         $<$<AND:$<CONFIG:Release>,$<C_COMPILER_ID:GNU>>:-flto=auto>

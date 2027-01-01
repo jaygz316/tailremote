@@ -30,6 +30,16 @@ endfunction()
 
 add_library(tailvision STATIC ${TAILVISION_SOURCES})
 tailvision_configure(tailvision)
+if(UNIX AND NOT APPLE AND NOT TAILVISION_ENABLE_SANITIZERS)
+    set_target_properties(tailvision PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    target_compile_options(tailvision PRIVATE
+        $<$<CONFIG:Release>:-O2 -fvisibility=hidden -fasynchronous-unwind-tables -fno-omit-frame-pointer>
+        $<$<AND:$<CONFIG:Release>,$<C_COMPILER_ID:GNU>>:-flto=auto>
+    )
+    target_link_options(tailvision INTERFACE
+        $<$<AND:$<CONFIG:Release>,$<C_COMPILER_ID:GNU>>:-flto=auto>
+    )
+endif()
 
 if(TAILVISION_BUILD_TESTS)
     enable_testing()

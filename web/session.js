@@ -413,7 +413,6 @@ export function initSession({
             if (getPrefs()?.codec === 'auto' && !av1AutoFallback && !isStreamReady() &&
                 /av1/i.test(diagAfter?.codec || '') &&
                 (diagAfter?.framesDecoded || 0) === 0 &&
-                (diagAfter?.framesReceived || 0) >= 2 &&
                 (diagAfter?.packetsReceived || 0) >= 15) {
               av1AutoFallback = true;
               startupRecoveryAttempts = 0;

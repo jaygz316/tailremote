@@ -767,6 +767,89 @@ static void test_playout_delay_rtt_wire_extension(void)
     free(cap);
 }
 
+static int read_test_leb128(const uint8_t *buf, size_t len, size_t *off_io, uint64_t *val_out)
+{
+    uint64_t val = 0;
+    size_t off = *off_io;
+    for (int i = 0; i < 8; i++) {
+        if (off >= len) return -1;
+        uint8_t b = buf[off++];
+        val |= ((uint64_t)(b & 0x7Fu)) << (i * 7);
+        if ((b & 0x80u) == 0u) {
+            *off_io = off;
+            *val_out = val;
+            return 0;
+        }
+    }
+    return -1;
+}
+
+typedef struct {
+    uint8_t data[4096];
+    size_t len;
+} av1_depack_obu_t;
+
+/* Strict AOM RTP AV1 depacketizer matching §4.1/§4.5 framing rules. */
+static size_t depacketize_av1_strict(const cap_ctx_t *cap, size_t rtp_hdr_len,
+                                     av1_depack_obu_t *out, size_t max_obus)
+{
+    size_t n_obus = 0;
+    int prev_y = 0;
+    for (int p = 0; p < cap->count; p++) {
+        CHECK(cap->lens[p] > rtp_hdr_len + 1u);
+        const uint8_t *pay = cap->pkts[p] + rtp_hdr_len;
+        size_t pay_len = cap->lens[p] - rtp_hdr_len;
+        uint8_t agg = pay[0];
+        int z = (agg >> 7) & 1;
+        int y = (agg >> 6) & 1;
+        int w = (agg >> 4) & 3;
+        int n = (agg >> 3) & 1;
+        CHECK(z == prev_y);
+        if (n) {
+            CHECK(z == 0);
+        }
+        size_t off = 1u;
+        size_t elem_idx = 0;
+        while (off < pay_len) {
+            size_t elen = 0;
+            if (w == 0 || elem_idx + 1u < (size_t)w) {
+                uint64_t v = 0;
+                CHECK(read_test_leb128(pay, pay_len, &off, &v) == 0);
+                CHECK(v <= pay_len - off);
+                elen = (size_t)v;
+            } else {
+                elen = pay_len - off;
+            }
+            if (elem_idx == 0 && z) {
+                CHECK(n_obus > 0);
+                av1_depack_obu_t *cur = &out[n_obus - 1u];
+                CHECK(cur->len + elen <= sizeof(cur->data));
+                memcpy(cur->data + cur->len, pay + off, elen);
+                cur->len += elen;
+            } else {
+                CHECK(n_obus < max_obus);
+                av1_depack_obu_t *cur = &out[n_obus++];
+                CHECK(elen <= sizeof(cur->data));
+                memcpy(cur->data, pay + off, elen);
+                cur->len = elen;
+            }
+            off += elen;
+            elem_idx++;
+            if (w > 0 && elem_idx == (size_t)w) {
+                CHECK(off == pay_len);
+                break;
+            }
+        }
+        if (w > 0) {
+            CHECK(elem_idx == (size_t)w);
+        }
+        CHECK(off == pay_len);
+        prev_y = y;
+    }
+    CHECK(prev_y == 0);
+    return n_obus;
+}
+
 static void test_av1_packetization(void)
 {
     tailrtc_rtp_sender_t sender;
@@ -775,6 +858,9 @@ static void test_av1_packetization(void)
     cap_ctx_t *cap = (cap_ctx_t *)calloc(1, sizeof(*cap));
     CHECK(cap != NULL);
     tailrtc_slab_init(&cap->slab);
+
+    av1_depack_obu_t dep[8];
+    memset(dep, 0, sizeof(dep));
 
     /* 1. Build an AV1 keyframe with TD (stripped) + SeqHdr (size field stripped) + PADDING (stripped) + small Frame OBU */
     uint8_t kf_buf[64];
@@ -805,8 +891,8 @@ static void test_av1_packetization(void)
     CHECK(pkts == 1 && cap->count == 1);
     CHECK((cap->pkts[0][1] & 0x80u) == 0x80u); /* M=1 */
     CHECK((cap->pkts[0][1] & 0x7Fu) == 120u);
-    /* Agg header: Z=0, Y=0, W=0, N=1 -> 0x08 */
-    CHECK(cap->pkts[0][12] == 0x08u);
+    /* Agg header: Z=0, Y=0, W=2, N=1 -> 0x28 */
+    CHECK(cap->pkts[0][12] == 0x28u);
     /* First element length = 1 + 5 = 6 (SeqHdr stripped of has_size and size byte) */
     CHECK(cap->pkts[0][13] == 6u);
     CHECK(cap->pkts[0][14] == (uint8_t)(1u << 3)); /* has_size=0 */
@@ -815,6 +901,13 @@ static void test_av1_packetization(void)
     CHECK(cap->pkts[0][20] == (uint8_t)(6u << 3)); /* has_size=0 */
     CHECK(memcmp(cap->pkts[0] + 21, kf_buf + 16, 8) == 0);
     CHECK(cap->lens[0] == 29u);
+
+    /* Strict depacketizer round-trip for 2-OBU keyframe */
+    CHECK(depacketize_av1_strict(cap, 12u, dep, 8u) == 2u);
+    CHECK(dep[0].len == 6u && dep[0].data[0] == (uint8_t)(1u << 3) &&
+          memcmp(dep[0].data + 1, kf_buf + 4, 5) == 0);
+    CHECK(dep[1].len == 9u && dep[1].data[0] == (uint8_t)(6u << 3) &&
+          memcmp(dep[1].data + 1, kf_buf + 16, 8) == 0);
 
     /* 2. Large OBU (2600-byte payload, 2-byte LEB128 size) fragmented across 3 packets */
     uint8_t big_buf[4 + 2600];
@@ -836,25 +929,49 @@ static void test_av1_packetization(void)
     cap->count = 0;
     pkts = tailrtc_av1_packetize_frame(&sender, &vf, test_acquire, test_commit, cap);
     CHECK(pkts == 3 && cap->count == 3);
-    /* Pkt 0: Z=0, Y=1, N=0 -> 0x40, M=0 */
-    CHECK(cap->pkts[0][12] == 0x40u && (cap->pkts[0][1] & 0x80u) == 0u);
-    /* Pkt 1: Z=1, Y=1, N=0 -> 0xC0, M=0 */
-    CHECK(cap->pkts[1][12] == 0xC0u && (cap->pkts[1][1] & 0x80u) == 0u);
-    /* Pkt 2: Z=1, Y=0, N=0 -> 0x80, M=1 */
-    CHECK(cap->pkts[2][12] == 0x80u && (cap->pkts[2][1] & 0x80u) == 0x80u);
+    /* Pkt 0: Z=0, Y=1, W=1, N=0 -> 0x50, M=0 */
+    CHECK(cap->pkts[0][12] == 0x50u && (cap->pkts[0][1] & 0x80u) == 0u);
+    /* Pkt 1: Z=1, Y=1, W=1, N=0 -> 0xD0, M=0 */
+    CHECK(cap->pkts[1][12] == 0xD0u && (cap->pkts[1][1] & 0x80u) == 0u);
+    /* Pkt 2: Z=1, Y=0, W=1, N=0 -> 0x90, M=1 */
+    CHECK(cap->pkts[2][12] == 0x90u && (cap->pkts[2][1] & 0x80u) == 0x80u);
 
-    /* Reassemble fragmented OBU wire bytes and verify exact match (hdr with has_size=0 + 2600-byte payload) */
-    uint8_t reasm[2601];
-    size_t rpos = 0;
-    for (int i = 0; i < 3; i++) {
-        size_t chunk = cap->lens[i] - 13u;
-        CHECK(rpos + chunk <= sizeof(reasm));
-        memcpy(reasm + rpos, cap->pkts[i] + 13u, chunk);
-        rpos += chunk;
+    /* Strict depacketizer round-trip for fragmented OBU */
+    memset(dep, 0, sizeof(dep));
+    CHECK(depacketize_av1_strict(cap, 12u, dep, 8u) == 1u);
+    CHECK(dep[0].len == 2601u);
+    CHECK(dep[0].data[0] == (uint8_t)(6u << 3));
+    CHECK(memcmp(dep[0].data + 1, big_buf + 3, 2600u) == 0);
+
+    /* 3. 4 small OBUs -> split strictly at 3 elements (W=3 on pkt 0, W=1 on pkt 1) */
+    uint8_t four_buf[4 * 6];
+    size_t fpos = 0;
+    for (int i = 0; i < 4; i++) {
+        uint8_t type = (i == 0) ? 1u : 6u; /* first is SEQ_HDR -> N=1 on pkt 0 */
+        four_buf[fpos++] = (uint8_t)((type << 3) | 0x02u);
+        four_buf[fpos++] = 4u;
+        for (int b = 0; b < 4; b++) {
+            four_buf[fpos++] = (uint8_t)(0x40 + i * 16 + b);
+        }
     }
-    CHECK(rpos == sizeof(reasm));
-    CHECK(reasm[0] == (uint8_t)(6u << 3));
-    CHECK(memcmp(reasm + 1, big_buf + 3, 2600u) == 0);
+    vf.data = four_buf;
+    vf.len = fpos;
+    vf.rtp_timestamp_90khz = 96000u;
+    vf.is_keyframe = 1;
+    CHECK(tailrtc_av1_packet_count(&vf, 1180u) == 2u);
+    cap->count = 0;
+    pkts = tailrtc_av1_packetize_frame(&sender, &vf, test_acquire, test_commit, cap);
+    CHECK(pkts == 2 && cap->count == 2);
+    CHECK(cap->pkts[0][12] == 0x38u && (cap->pkts[0][1] & 0x80u) == 0u);  /* Z=0,Y=0,W=3,N=1 */
+    CHECK(cap->pkts[1][12] == 0x10u && (cap->pkts[1][1] & 0x80u) == 0x80u); /* Z=0,Y=0,W=1,N=0 */
+
+    memset(dep, 0, sizeof(dep));
+    CHECK(depacketize_av1_strict(cap, 12u, dep, 8u) == 4u);
+    for (int i = 0; i < 4; i++) {
+        uint8_t exp_hdr = (uint8_t)(((i == 0 ? 1u : 6u) << 3));
+        CHECK(dep[i].len == 5u && dep[i].data[0] == exp_hdr);
+        CHECK(memcmp(dep[i].data + 1, four_buf + (size_t)i * 6u + 2u, 4u) == 0);
+    }
 
     free(cap);
 }

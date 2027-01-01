@@ -52,10 +52,9 @@ static size_t write_leb128(uint8_t *dst, size_t v) {
 }
 
 static size_t parse_obus(const uint8_t *data, size_t len,
-                         av1_obu_t *out, size_t max_obus, int *has_seq_hdr) {
+                         av1_obu_t *out, size_t max_obus) {
     size_t off = 0;
     size_t count = 0;
-    if (has_seq_hdr) *has_seq_hdr = 0;
 
     while (off < len && count < max_obus) {
         uint8_t raw_hdr = data[off++];
@@ -82,9 +81,6 @@ static size_t parse_obus(const uint8_t *data, size_t len,
 
         if (obu_type == AV1_OBU_TD || obu_type == AV1_OBU_PADDING) {
             continue;
-        }
-        if (obu_type == AV1_OBU_SEQ_HDR && has_seq_hdr) {
-            *has_seq_hdr = 1;
         }
 
         out[count].hdr = (uint8_t)(raw_hdr & ~0x02u); /* strip obu_has_size_field */
@@ -114,8 +110,7 @@ static int walk_av1_packets(tailrtc_rtp_sender_t *sender,
     }
 
     av1_obu_t obus[AV1_MAX_OBUS];
-    int has_seq_hdr = 0;
-    size_t n_obus = parse_obus(frame->data, frame->len, obus, AV1_MAX_OBUS, &has_seq_hdr);
+    size_t n_obus = parse_obus(frame->data, frame->len, obus, AV1_MAX_OBUS);
     if (n_obus == 0) {
         return -1;
     }
@@ -123,7 +118,7 @@ static int walk_av1_packets(tailrtc_rtp_sender_t *sender,
     size_t idx = 0;
     size_t obu_off = 0; /* byte offset within obu_wire_len(&obus[idx]) */
     int first_pkt = 1;
-    int emit_n = (has_seq_hdr || frame->is_keyframe) ? 1 : 0;
+    int emit_n = (((obus[0].hdr >> 3) & 0x0Fu) == AV1_OBU_SEQ_HDR) ? 1 : 0;
     uint32_t pkts = 0;
     size_t cap_body = max_pay - 1u; /* reserve 1-byte AV1 aggregation header */
 
@@ -132,18 +127,18 @@ static int walk_av1_packets(tailrtc_rtp_sender_t *sender,
         int n_bit = (first_pkt && emit_n) ? 1 : 0;
         first_pkt = 0;
 
-        /* Collect elements for this RTP packet using W=0 framing. */
+        /* Collect up to 3 elements so W=1..3 encodes exact count and omits the last LEB128 length. */
         typedef struct {
             size_t obu_idx;
             size_t start_off;
             size_t len;
         } elem_t;
-        elem_t elems[AV1_MAX_OBUS];
+        elem_t elems[3];
         size_t n_elems = 0;
         size_t used = 0;
         int y_bit = 0;
 
-        while (idx < n_obus && n_elems < AV1_MAX_OBUS) {
+        while (idx < n_obus && n_elems < 3u) {
             size_t total = obu_wire_len(&obus[idx]);
             size_t rem = total - obu_off;
 
@@ -196,9 +191,10 @@ static int walk_av1_packets(tailrtc_rtp_sender_t *sender,
             }
             uint16_t seq = sender->seq++;
             size_t pos = tailrtc_rtp_write_header(sender, buf, marker, seq, frame->rtp_timestamp_90khz);
-            /* Aggregation header: Z(7) | Y(6) | W=0(5..4) | N(3) */
+            /* Aggregation header: Z(7) | Y(6) | W=n_elems(5..4) | N(3) */
             buf[pos++] = (uint8_t)((z_bit ? 0x80u : 0u) |
                                    (y_bit ? 0x40u : 0u) |
+                                   (((uint8_t)n_elems & 0x03u) << 4) |
                                    (n_bit ? 0x08u : 0u));
 
             for (size_t e = 0; e < n_elems; e++) {

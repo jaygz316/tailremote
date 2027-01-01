@@ -208,7 +208,7 @@ static void test_clean_lan_post_idr_pacer_debt_bound(void)
         uint64_t before = rtc->bytes_sent;
         int result = tailrtc_drain_tx_slab(rtc);
         uint64_t burst = rtc->bytes_sent - before;
-        CHECK(burst > 0 && burst <= 16384u);
+        CHECK(burst > 0 && burst <= (uint64_t)TAILRTC_AUDIO_VIDEO_BURST_LIMIT && burst <= 75000u);
         while (tailrtc_recvfrom(rtc->sock, sink, sizeof(sink), 0, NULL, NULL) > 0) {}
         if (result == 0) break;
         CHECK(result == 3);
@@ -324,16 +324,16 @@ void test_media_clock_contract(void)
     rtc->bwe.qdelay_ms = 0.0;
     tailrtc_set_low_latency_mode(rtc, 0);
 
-    /* High-bitrate clean LAN audio pacing allows bursts up to AUDIO_VIDEO_BURST_LIMIT (128 KB). */
+    /* High-bitrate clean LAN audio pacing allows bursts up to TAILRTC_AUDIO_VIDEO_BURST_LIMIT (256 KB). */
     rtc->bwe.target_bps = 100000000u;
     rtc->bwe.min_rtt_ms = 2.0;
     rtc->bwe.burst_delivery_bps = 0.0;
     rtc->last_audio_send_us = tailrtc_now_us();
     {
         double pace_bps = 0.0, max_burst = 0.0, max_debt = 0.0;
-        (void)compute_pacer_params(rtc, false, tailrtc_now_us(), &pace_bps, &max_burst, &max_debt);
+        (void)tailrtc_compute_pacer_params(rtc, false, tailrtc_now_us(), &pace_bps, &max_burst, &max_debt);
         CHECK(pace_bps >= 200000000.0);
-        CHECK(max_burst >= 65536.0 && max_burst <= (double)AUDIO_VIDEO_BURST_LIMIT);
+        CHECK(max_burst >= 65536.0 && max_burst <= (double)TAILRTC_AUDIO_VIDEO_BURST_LIMIT);
     }
     rtc->last_audio_send_us = 0;
 

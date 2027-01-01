@@ -419,6 +419,9 @@ void run_m3_audio_renegotiation_and_dc_scenario(void)
     check_audio_packet(rtc, &pctx, peer_srtp, 3360, 40, 0, 0);
     check_audio_packet(rtc, &pctx, peer_srtp, 4320, 32, 0, 0);
 
+    int rcvbuf = 2 * 1024 * 1024;
+    (void)tailrtc_setsockopt(peer_sock, SOL_SOCKET, SO_RCVBUF, &rcvbuf, sizeof(rcvbuf));
+
     static uint8_t idr[560000];
     tailrtc_wr_be32(idr, sizeof(idr) - 4u);
     idr[4] = 0x65;

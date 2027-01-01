@@ -48,7 +48,7 @@ static struct {
 
     pthread_mutex_t mu;
     pthread_cond_t cv;
-    tel_queued_t ring[TR_TEL_RING_CAP];
+    tel_queued_t *ring;
     size_t head;
     size_t count;
     bool stopping;
@@ -415,7 +415,7 @@ static bool post_ndjson(const char *url, const char *body, size_t len) {
 }
 
 static void enqueue_record(const tr_telemetry_record_t *rec) {
-    if (!rec || !g_tel.vlogs_active) return;
+    if (!rec || !g_tel.vlogs_active || !g_tel.ring) return;
     char ts[32];
     format_utc_iso_ms(ts);
 
@@ -533,12 +533,12 @@ static void *flusher_main(void *arg) {
             }
             (void)pthread_cond_timedwait(&g_tel.cv, &g_tel.mu, &ts);
         }
-        while (g_tel.count > 0 && n < TR_TEL_BATCH_MAX) {
+        while (g_tel.ring && g_tel.count > 0 && n < TR_TEL_BATCH_MAX) {
             batch[n++] = g_tel.ring[g_tel.head];
             g_tel.head = (g_tel.head + 1) % TR_TEL_RING_CAP;
             g_tel.count--;
         }
-        if (g_tel.stopping && g_tel.reader_done && g_tel.count == 0) {
+        if (g_tel.stopping && g_tel.reader_done && (!g_tel.ring || g_tel.count == 0)) {
             done = true;
         }
         pthread_mutex_unlock(&g_tel.mu);
@@ -732,6 +732,13 @@ void tr_telemetry_init(const char *mode, const char *version) {
     pthread_mutex_init(&g_tel.mu, NULL);
     pthread_cond_init(&g_tel.cv, NULL);
 
+    if (g_tel.vlogs_active) {
+        g_tel.ring = (tel_queued_t *)calloc(TR_TEL_RING_CAP, sizeof(*g_tel.ring));
+        if (!g_tel.ring) {
+            g_tel.vlogs_active = false;
+        }
+    }
+
     setup_crash_handler();
     ship_previous_crash_if_present();
 
@@ -847,5 +854,7 @@ void tr_telemetry_shutdown(void) {
 
     pthread_cond_destroy(&g_tel.cv);
     pthread_mutex_destroy(&g_tel.mu);
+    free(g_tel.ring);
+    g_tel.ring = NULL;
     g_tel.initialized = false;
 }

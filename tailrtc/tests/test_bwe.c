@@ -607,9 +607,9 @@ static void test_reordered_twcc_after_ring_wraparound(void)
     tailrtc_bwe_init(&bwe, 300000u, 25000000u);
     uint32_t start_bps = bwe.target_bps;
 
-    /* Send seqs 0..4999 so seqs 0..903 are overwritten in the 4096-slot sent_ring */
+    /* Send seqs 0..(TAILRTC_BWE_PKT_RING + 999) so seqs 0..999 are overwritten in sent_ring */
     int64_t t = 1000000LL;
-    for (uint16_t seq = 0u; seq < 5000u; seq++) {
+    for (uint16_t seq = 0u; seq < (uint16_t)(TAILRTC_BWE_PKT_RING + 1000u); seq++) {
         tailrtc_bwe_on_packet_sent(&bwe, seq, t, 1200u, 0);
         t += 1000LL;
     }

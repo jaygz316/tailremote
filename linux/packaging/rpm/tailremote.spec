@@ -1,6 +1,7 @@
 %global debug_package %{nil}
 %global _build_id_links none
 %define __strip /bin/true
+%{!?_userunitdir:%global _userunitdir /usr/lib/systemd/user}
 
 Name:           tailremote
 Version:        %{tr_version}

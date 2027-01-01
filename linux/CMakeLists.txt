@@ -10,24 +10,26 @@ include(CheckLinkerFlag)
 
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
-set(TR_RELEASE_OPT_FLAG "-O2")
+set(TR_RELEASE_OPT_FLAG "-Os")
 check_c_compiler_flag("-fstack-protector-strong" TR_HAVE_STACK_PROTECTOR)
 check_c_compiler_flag("-fstack-clash-protection" TR_HAVE_STACK_CLASH)
 check_c_compiler_flag("-fcf-protection" TR_HAVE_CF_PROTECTION)
 check_c_compiler_flag("-mbranch-protection=standard" TR_HAVE_BRANCH_PROTECTION)
-check_c_compiler_flag("-mno-omit-leaf-frame-pointer" TR_HAVE_NO_OMIT_LEAF_FP)
+check_c_compiler_flag("-fno-semantic-interposition" TR_HAVE_NO_SEMANTIC_INTERP)
 check_linker_flag(C "-Wl,-z,pack-relative-relocs" TR_HAVE_LD_PACK_REL)
 check_linker_flag(C "-Wl,-z,relro" TR_HAVE_LD_RELRO)
 check_linker_flag(C "-Wl,-z,now" TR_HAVE_LD_NOW)
 check_linker_flag(C "-Wl,--build-id=sha1" TR_HAVE_LD_BUILD_ID)
+check_linker_flag(C "-Wl,-O1" TR_HAVE_LD_O1)
+check_linker_flag(C "-Wl,--hash-style=gnu" TR_HAVE_LD_HASH_GNU)
 
 set(TR_HARDEN_FLAGS
   -fasynchronous-unwind-tables
   -fno-omit-frame-pointer
   -D_FORTIFY_SOURCE=3
 )
-if(TR_HAVE_NO_OMIT_LEAF_FP)
-  list(APPEND TR_HARDEN_FLAGS -mno-omit-leaf-frame-pointer)
+if(TR_HAVE_NO_SEMANTIC_INTERP)
+  list(APPEND TR_HARDEN_FLAGS -fno-semantic-interposition)
 endif()
 if(TR_HAVE_STACK_PROTECTOR)
   list(APPEND TR_HARDEN_FLAGS -fstack-protector-strong)
@@ -302,8 +304,17 @@ target_compile_options(tailremote_core PUBLIC
 set_source_files_properties(
   src/encoder/tr_sw_csc.c
   src/encoder/tr_vaapi_upload.c
+  src/encoder/tr_encoder_nvenc.c
+  src/encoder/tr_nvenc_dmabuf.c
+  src/encoder/tr_nvenc_scale.c
+  src/encoder/tr_encoder_vaapi.c
   src/capture/tr_capture_pipewire_cursor.c
   src/capture/pipewire/tr_capture_hdr_cursor.c
+  src/capture/tr_capture_wayland.c
+  src/capture/tr_capture_wayland_dmabuf.c
+  src/capture/tr_cursor_hash.c
+  src/tr_audio_pipewire.c
+  src/host/tr_host_media.c
   PROPERTIES
   COMPILE_OPTIONS "$<$<CONFIG:Release>:-O3>"
 )
@@ -318,6 +329,8 @@ target_link_options(tailremote PRIVATE
   $<$<AND:$<CONFIG:Release>,$<BOOL:${TR_HAVE_LD_RELRO}>>:-Wl,-z,relro>
   $<$<AND:$<CONFIG:Release>,$<BOOL:${TR_HAVE_LD_NOW}>>:-Wl,-z,now>
   $<$<AND:$<CONFIG:Release>,$<BOOL:${TR_HAVE_LD_PACK_REL}>>:-Wl,-z,pack-relative-relocs>
+  $<$<AND:$<CONFIG:Release>,$<BOOL:${TR_HAVE_LD_O1}>>:-Wl,-O1>
+  $<$<AND:$<CONFIG:Release>,$<BOOL:${TR_HAVE_LD_HASH_GNU}>>:-Wl,--hash-style=gnu>
   $<$<AND:$<CONFIG:Release>,$<C_COMPILER_ID:GNU>>:-flto=auto>
 )
 target_link_libraries(tailremote_core PUBLIC

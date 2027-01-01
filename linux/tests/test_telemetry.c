@@ -27,7 +27,7 @@ static void test_dsn_parsing(void) {
     CHECK(tr_glitchtip_parse_dsn("http://abc123def@192.0.2.10:8000/1", &dsn));
     CHECK(strcmp(dsn.store_url, "http://192.0.2.10:8000/api/1/store/") == 0);
     CHECK(strcmp(dsn.public_key, "abc123def") == 0);
-    CHECK(strcmp(dsn.project_id, "30") == 0);
+    CHECK(strcmp(dsn.project_id, "1") == 0);
 
     CHECK(tr_glitchtip_parse_dsn("https://pub_key-1:secret@logs.example.com/42/", &dsn));
     CHECK(strcmp(dsn.store_url, "https://logs.example.com/api/42/store/") == 0);
@@ -125,7 +125,7 @@ static void test_json_formatting(void) {
     CHECK(tr_telemetry_format_vlogs_jsonline("2026-12-31T00:00:00.000Z", "test-host", "2.6.1",
                                              &rec, line, sizeof(line)));
     CHECK(strstr(line, "\"app\":\"tailremote\"") != NULL);
-    CHECK(strstr(line, "\"device\":\"fedora\"") != NULL);
+    CHECK(strstr(line, "\"device\":\"test-host\"") != NULL);
     CHECK(strstr(line, "\"version\":\"2.6.1\"") != NULL);
     CHECK(strstr(line, "\"tag\":\"tailremote.encoder\"") != NULL);
     CHECK(strstr(line, "\\\"quote\\\"") != NULL);

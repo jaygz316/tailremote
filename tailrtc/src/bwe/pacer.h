@@ -3,7 +3,7 @@
 
 #include <math.h>
 
-enum { AUDIO_VIDEO_BURST_LIMIT = 262144 };
+enum { AUDIO_VIDEO_BURST_LIMIT = TAILRTC_AUDIO_VIDEO_BURST_LIMIT };
 
 static int compute_pacer_params(const tailrtc_t *rtc,
                                 bool refinement, uint64_t now_us,
@@ -71,6 +71,16 @@ static int compute_pacer_params(const tailrtc_t *rtc,
     if (out_max_burst_bytes) *out_max_burst_bytes = max_burst_bytes;
     if (out_max_debt_bytes) *out_max_debt_bytes = max_debt_bytes;
     return limited;
+}
+
+int tailrtc_compute_pacer_params(const tailrtc_t *rtc,
+                                 bool refinement, uint64_t now_us,
+                                 double *out_pacing_bps,
+                                 double *out_max_burst_bytes,
+                                 double *out_max_debt_bytes)
+{
+    return compute_pacer_params(rtc, refinement, now_us,
+                                out_pacing_bps, out_max_burst_bytes, out_max_debt_bytes);
 }
 
 static int refill_pacer_tokens(tailrtc_t *rtc, bool refinement,

@@ -118,8 +118,12 @@ endif()
 if(UNIX AND NOT APPLE AND NOT TAILRTC_ENABLE_SANITIZERS)
     include(CheckCCompilerFlag)
     set(CMAKE_POSITION_INDEPENDENT_CODE ON)
-    set(TAILRTC_RELEASE_OPT_FLAG "-O2")
+    set(TAILRTC_RELEASE_OPT_FLAG "-Os")
     set(TAILRTC_HARDEN_FLAGS -fasynchronous-unwind-tables -fno-omit-frame-pointer)
+    check_c_compiler_flag("-fno-semantic-interposition" TAILRTC_HAVE_NO_SEMANTIC_INTERP)
+    if(TAILRTC_HAVE_NO_SEMANTIC_INTERP)
+        list(APPEND TAILRTC_HARDEN_FLAGS -fno-semantic-interposition)
+    endif()
     check_c_compiler_flag("-fstack-protector-strong" TAILRTC_HAVE_STACK_PROTECTOR)
     if(TAILRTC_HAVE_STACK_PROTECTOR)
         list(APPEND TAILRTC_HARDEN_FLAGS -fstack-protector-strong)
@@ -127,6 +131,14 @@ if(UNIX AND NOT APPLE AND NOT TAILRTC_ENABLE_SANITIZERS)
     check_c_compiler_flag("-fstack-clash-protection" TAILRTC_HAVE_STACK_CLASH)
     if(TAILRTC_HAVE_STACK_CLASH)
         list(APPEND TAILRTC_HARDEN_FLAGS -fstack-clash-protection)
+    endif()
+    check_c_compiler_flag("-fcf-protection" TAILRTC_HAVE_CF_PROTECTION)
+    if(TAILRTC_HAVE_CF_PROTECTION)
+        list(APPEND TAILRTC_HARDEN_FLAGS -fcf-protection)
+    endif()
+    check_c_compiler_flag("-mbranch-protection=standard" TAILRTC_HAVE_BRANCH_PROTECTION)
+    if(TAILRTC_HAVE_BRANCH_PROTECTION)
+        list(APPEND TAILRTC_HARDEN_FLAGS -mbranch-protection=standard)
     endif()
     target_compile_options(tailrtc PRIVATE
         -fPIC
@@ -140,6 +152,10 @@ if(UNIX AND NOT APPLE AND NOT TAILRTC_ENABLE_SANITIZERS)
         src/bwe.c
         src/sctp.c
         src/sctp_data.c
+        src/slab.c
+        src/tailrtc_send.c
+        src/tailrtc_transport.c
+        src/tailrtc_media.c
         PROPERTIES
         COMPILE_OPTIONS "$<$<CONFIG:Release>:-O3>"
     )

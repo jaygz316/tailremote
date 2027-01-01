@@ -1,11 +1,15 @@
 name: Release
 
 on:
+  push:
+    tags:
+      - 'v*'
   workflow_dispatch:
     inputs:
       version:
-        description: 'Release version (e.g. 1.0.0)'
-        required: true
+        description: 'Release version (e.g. 2.6.1.1); defaults to tag'
+        required: false
+        default: ''
       notes:
         description: 'Release notes (English default)'
         required: false
@@ -16,22 +20,32 @@ on:
         options:
           - test-signing
           - release-signing
-        default: test-signing
+        default: release-signing
       windows_signing:
-        description: 'Windows code signing mode (external hardware signing or SignPath.io)'
+        description: 'Windows code signing mode'
         type: choice
         options:
+          - auto
+          - unsigned
           - external
           - signpath
-        default: external
+        default: auto
+      macos_signing:
+        description: 'macOS code signing mode'
+        type: choice
+        options:
+          - auto
+          - unsigned
+          - signed
+        default: auto
       publish_cloudflare:
         description: 'Upload fallback binaries to Cloudflare R2'
         type: boolean
-        default: true
+        default: false
       draft:
-        description: 'Create GitHub Release as a draft (e.g. before swapping in signed Windows binaries)'
+        description: 'Create GitHub Release as a draft'
         type: boolean
-        default: true
+        default: false
 
 permissions:
   contents: read
@@ -48,6 +62,7 @@ jobs:
       tag: ${{ steps.v.outputs.tag }}
       signing_policy: ${{ steps.v.outputs.signing_policy }}
       windows_signing: ${{ steps.v.outputs.windows_signing }}
+      macos_signing: ${{ steps.v.outputs.macos_signing }}
       draft: ${{ steps.v.outputs.draft }}
       publish_cloudflare: ${{ steps.v.outputs.publish_cloudflare }}
     steps:
@@ -57,24 +72,31 @@ jobs:
           INPUT_VERSION: ${{ inputs.version }}
           INPUT_SIGNING_POLICY: ${{ inputs.signing_policy }}
           INPUT_WINDOWS_SIGNING: ${{ inputs.windows_signing }}
+          INPUT_MACOS_SIGNING: ${{ inputs.macos_signing }}
           INPUT_DRAFT: ${{ inputs.draft }}
           INPUT_PUBLISH_CLOUDFLARE: ${{ inputs.publish_cloudflare }}
         run: |
           if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
-            RAW="$INPUT_VERSION"
-            POLICY="$INPUT_SIGNING_POLICY"
-            WIN_SIGNING="${INPUT_WINDOWS_SIGNING:-external}"
-            DRAFT="$INPUT_DRAFT"
-            PUBLISH_CF="$INPUT_PUBLISH_CLOUDFLARE"
+            RAW="${INPUT_VERSION:-$GITHUB_REF_NAME}"
+            POLICY="${INPUT_SIGNING_POLICY:-release-signing}"
+            WIN_SIGNING="${INPUT_WINDOWS_SIGNING:-auto}"
+            MAC_SIGNING="${INPUT_MACOS_SIGNING:-auto}"
+            DRAFT="${INPUT_DRAFT:-false}"
+            PUBLISH_CF="${INPUT_PUBLISH_CLOUDFLARE:-false}"
           else
             RAW="${GITHUB_REF_NAME}"
             POLICY="release-signing"
-            WIN_SIGNING="external"
-            DRAFT="true"
+            WIN_SIGNING="auto"
+            MAC_SIGNING="auto"
+            DRAFT="false"
             PUBLISH_CF="false"
           fi
-          if [[ "$WIN_SIGNING" != "external" && "$WIN_SIGNING" != "signpath" ]]; then
+          if [[ "$WIN_SIGNING" != "auto" && "$WIN_SIGNING" != "unsigned" && "$WIN_SIGNING" != "external" && "$WIN_SIGNING" != "signpath" ]]; then
             echo "::error::Invalid windows_signing mode: ${WIN_SIGNING}"
+            exit 1
+          fi
+          if [[ "$MAC_SIGNING" != "auto" && "$MAC_SIGNING" != "unsigned" && "$MAC_SIGNING" != "signed" ]]; then
+            echo "::error::Invalid macos_signing mode: ${MAC_SIGNING}"
             exit 1
           fi
           if [[ "$WIN_SIGNING" == "external" ]]; then
@@ -93,6 +115,7 @@ jobs:
           echo "tag=v${VERSION}" >> "$GITHUB_OUTPUT"
           echo "signing_policy=${POLICY}" >> "$GITHUB_OUTPUT"
           echo "windows_signing=${WIN_SIGNING}" >> "$GITHUB_OUTPUT"
+          echo "macos_signing=${MAC_SIGNING}" >> "$GITHUB_OUTPUT"
           echo "draft=${DRAFT}" >> "$GITHUB_OUTPUT"
           echo "publish_cloudflare=${PUBLISH_CF}" >> "$GITHUB_OUTPUT"
 
@@ -102,6 +125,27 @@ jobs:
     runs-on: macos-26
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Check Apple signing availability
+        id: macos_sign
+        env:
+          MODE: ${{ needs.meta.outputs.macos_signing }}
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          if [[ "$MODE" == "unsigned" ]]; then
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          elif [[ "$MODE" == "signed" ]]; then
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          elif [[ -n "$MACOS_CERT_P12" && -n "$MACOS_CERT_PASSWORD" && -n "$APPLE_ID" && -n "$APPLE_TEAM_ID" && -n "$APPLE_APP_PASSWORD" ]]; then
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Apple signing/notarization secrets not configured; building ad-hoc signed macOS artifacts."
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Select newest stable Xcode
         id: xcode
@@ -121,6 +165,7 @@ jobs:
           /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${{ needs.meta.outputs.version }}" macos/Packaging/Info.plist
 
       - name: Import Apple Developer ID certificate
+        if: steps.macos_sign.outputs.signed == 'true'
         env:
           MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
           MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
@@ -143,6 +188,7 @@ jobs:
           rm -f "$CERT_PATH"
 
       - name: Store Apple notarytool profile
+        if: steps.macos_sign.outputs.signed == 'true'
         env:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
@@ -186,15 +232,51 @@ jobs:
           echo "TERSER_PATH=$ESBUILD_DIR/node_modules/.bin/terser" >> "$GITHUB_ENV"
 
       - name: macOS Release GUI smoke & deterministic UI fuzzer
+        env:
+          MACOS_SIGNED: ${{ steps.macos_sign.outputs.signed }}
         run: |
           ./tailrtc/scripts/build_mbedtls_min.sh
-          TAILREMOTE_UI_TEST=1 ./macos/build.sh --release
+          if [[ "$MACOS_SIGNED" == "true" ]]; then
+            TAILREMOTE_UI_TEST=1 ./macos/build.sh --release
+          else
+            TAILREMOTE_UI_TEST=1 SIGN_IDENTITY="-" ./macos/build.sh --release
+          fi
           python3 tests/macos/ui_smoke_fuzz.py --app macos/.build/TailRemote.app
 
       - name: Build and package macOS app
+        if: steps.macos_sign.outputs.signed == 'true'
         env:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: ./macos/release.sh
+
+      - name: Build and package unsigned macOS app (ad-hoc)
+        if: steps.macos_sign.outputs.signed != 'true'
+        run: |
+          V="${{ needs.meta.outputs.version }}"
+          APP="macos/.build/TailRemote.app"
+          DIST="macos/dist"
+          BASE="TailRemote-${V}-arm64"
+          DMG="${DIST}/${BASE}.dmg"
+          ZIP="${DIST}/${BASE}.zip"
+          TAR_XZ="${DIST}/${BASE}.tar.xz"
+          STAGING="${DIST}/.dmg-staging"
+
+          TAILREMOTE_UI_TEST=0 SIGN_IDENTITY="-" ./macos/build.sh --release
+          rm -rf "$DIST"
+          mkdir -p "$STAGING"
+          cp -R "$APP" "$STAGING/TailRemote.app"
+          ln -s /Applications "$STAGING/Applications"
+          hdiutil create -volname "TailRemote" -srcfolder "$STAGING" -fs HFS+ -fsargs "-c c=64,a=16,e=16" -layout NONE -ov -format ULMO "$DMG" >/dev/null
+          rm -rf "$STAGING"
+          python3 macos/repack-dmg.py "$DMG" "$APP/Contents/MacOS/TailRemote"
+          codesign --force --sign - --timestamp=none "$DMG"
+          codesign --verify --strict "$DMG"
+          ditto -c -k --norsrc --noextattr --keepParent "$APP" "$ZIP"
+          python3 macos/repack-zip.py "$ZIP"
+          unzip -t "$ZIP"
+          COPYFILE_DISABLE=1 tar -C "macos/.build" -cf - "TailRemote.app" \
+            | xz --arm64 --lzma2=preset=9e,lc=2,lp=2 > "$TAR_XZ"
+          ls -lh "$DMG" "$ZIP" "$TAR_XZ"
 
       - name: macOS Release smoke gate
         run: |
@@ -259,8 +341,29 @@ jobs:
     permissions:
       contents: read
       actions: read
+    outputs:
+      effective_signing: ${{ steps.win_sign.outputs.mode }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Resolve Windows signing mode
+        id: win_sign
+        shell: pwsh
+        env:
+          MODE: ${{ needs.meta.outputs.windows_signing }}
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+          SIGNPATH_ORGANIZATION_ID: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+        run: |
+          $effective = $MODE
+          if ($MODE -eq 'auto') {
+            if ($env:SIGNPATH_API_TOKEN -and $env:SIGNPATH_ORGANIZATION_ID) {
+              $effective = 'signpath'
+            } else {
+              Write-Host "::notice::SignPath secrets not configured; publishing unsigned Windows artifacts."
+              $effective = 'unsigned'
+            }
+          }
+          "mode=$effective" >> $env:GITHUB_OUTPUT
 
       - name: Cache Mbed TLS (Windows x64)
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
@@ -315,7 +418,7 @@ jobs:
           ) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
 
       - name: Check SignPath secrets
-        if: needs.meta.outputs.windows_signing == 'signpath'
+        if: steps.win_sign.outputs.mode == 'signpath'
         shell: pwsh
         env:
           SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
@@ -336,7 +439,7 @@ jobs:
           if-no-files-found: error
 
       - name: Submit Windows artifacts to SignPath.io
-        if: needs.meta.outputs.windows_signing == 'signpath'
+        if: steps.win_sign.outputs.mode == 'signpath'
         uses: signpath/github-action-submit-signing-request@c92b958760219087e01f8d67a1669ed57afe2627 # v2.3
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
@@ -349,7 +452,7 @@ jobs:
           output-artifact-directory: dist-signed
 
       - name: Signed Windows installer size ledger
-        if: needs.meta.outputs.windows_signing == 'signpath'
+        if: steps.win_sign.outputs.mode == 'signpath'
         shell: pwsh
         run: |
           $setup = 'dist-signed/TailRemote-${{ needs.meta.outputs.version }}-windows-x64-setup.exe'
@@ -357,7 +460,7 @@ jobs:
           "Signed Windows setup.exe: $setupBytes bytes." >> $env:GITHUB_STEP_SUMMARY
 
       - name: Upload signed Windows artifacts
-        if: needs.meta.outputs.windows_signing == 'signpath'
+        if: steps.win_sign.outputs.mode == 'signpath'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: windows-x64
@@ -378,7 +481,7 @@ jobs:
         run: |
           pacman -Syu --noconfirm --needed \
             cmake ninja pkgconf libdrm wayland wayland-protocols libpipewire libei wl-clipboard \
-            curl openssl bzip2 tar zstd python nodejs npm x264
+            curl openssl bzip2 tar zstd python nodejs npm x264 openh264 dbus
           npm install --prefix /opt/tailremote-esbuild --no-save --ignore-scripts "esbuild@${ESBUILD_VERSION}" terser@5.44.1
           ESBUILD_BIN="/opt/tailremote-esbuild/node_modules/@esbuild/linux-x64/bin/esbuild"
           [[ -x "$ESBUILD_BIN" ]] || { echo "::error::Pinned esbuild binary not found at $ESBUILD_BIN"; exit 1; }
@@ -483,9 +586,89 @@ jobs:
           path: dist/tailremote_*.deb
           if-no-files-found: error
 
+  build-linux-rpm:
+    if: needs.meta.outputs.signing_policy == 'release-signing'
+    needs: meta
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+            esbuild_pkg: linux-x64
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+            esbuild_pkg: linux-arm64
+    runs-on: ${{ matrix.runner }}
+    container: fedora:43
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Install Fedora build dependencies and pinned esbuild
+        run: |
+          dnf install -y --setopt=install_weak_deps=False \
+            git gcc cmake ninja-build pkgconf-pkg-config rpm-build \
+            python3 binutils openssl openssl-devel libdrm-devel wayland-devel \
+            wayland-protocols-devel pipewire-devel systemd-devel \
+            libei-devel dbus-daemon desktop-file-utils nodejs npm
+          npm install --prefix /opt/tailremote-esbuild --no-save --ignore-scripts "esbuild@${ESBUILD_VERSION}" terser@5.44.1
+          ESBUILD_BIN="/opt/tailremote-esbuild/node_modules/@esbuild/${{ matrix.esbuild_pkg }}/bin/esbuild"
+          if [[ ! -x "$ESBUILD_BIN" ]]; then
+            ESBUILD_BIN="/opt/tailremote-esbuild/node_modules/.bin/esbuild"
+          fi
+          [[ -x "$ESBUILD_BIN" ]] || { echo "::error::Pinned esbuild binary not found in /opt/tailremote-esbuild"; exit 1; }
+          ACTUAL_VER="$("$ESBUILD_BIN" --version)"
+          [[ "$ACTUAL_VER" == "$ESBUILD_VERSION" ]] || { echo "::error::Expected esbuild ${ESBUILD_VERSION}, got ${ACTUAL_VER}"; exit 1; }
+          echo "ESBUILD_PATH=$ESBUILD_BIN" >> "$GITHUB_ENV"
+          echo "TERSER_PATH=/opt/tailremote-esbuild/node_modules/.bin/terser" >> "$GITHUB_ENV"
+
+      - name: Build and test Linux host
+        run: |
+          cmake -S linux -B build-linux -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DTAILREMOTE_VERSION="${{ needs.meta.outputs.version }}"
+          cmake --build build-linux --parallel
+          ctest --test-dir build-linux --output-on-failure
+
+      - name: Validate desktop entry and build RPM
+        run: |
+          V="${{ needs.meta.outputs.version }}"
+          desktop-file-validate linux/packaging/tailremote.desktop
+          ./linux/packaging/rpm/build-rpm.sh \
+            --binary build-linux/tailremote \
+            --version "${V}" \
+            --arch "${{ matrix.arch }}" \
+            --out-dir dist
+          RPM_FILE="tailremote-${V//-/\~}-1.${{ matrix.arch }}.rpm"
+          rpm -qp --recommends "dist/${RPM_FILE}"
+          rpm -qp --scripts "dist/${RPM_FILE}"
+          ls -lh dist/
+
+      - name: Linux .rpm size ledger
+        run: |
+          V="${{ needs.meta.outputs.version }}"
+          RPM="dist/tailremote-${V//-/\~}-1.${{ matrix.arch }}.rpm"
+          BIN_BYTES=$(stat -c%s "build-linux/tailremote")
+          RPM_BYTES=$(stat -c%s "$RPM")
+          {
+            echo "### Linux .rpm Size Ledger (${{ matrix.arch }})"
+            echo "| Segment | Bytes | KB |"
+            echo "| --- | ---: | ---: |"
+            awk -v b="$BIN_BYTES" -v r="$RPM_BYTES" 'BEGIN {
+              printf "| Binary (unstripped) | %d | %.1f |\n", b, b/1000
+              printf "| Package (`.rpm`) | %d | %.1f |\n", r, r/1000
+            }'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: linux-rpm-${{ matrix.arch }}
+          path: dist/*.rpm
+          if-no-files-found: error
+
   publish:
     if: needs.meta.outputs.signing_policy == 'release-signing'
-    needs: [meta, build-macos, build-windows, build-linux-arch, build-linux-deb]
+    needs: [meta, build-macos, build-windows, build-linux-arch, build-linux-deb, build-linux-rpm]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -500,11 +683,18 @@ jobs:
           name: macos-arm64
           path: release-artifacts
 
-      - name: Download final Windows artifacts
-        if: needs.meta.outputs.windows_signing == 'signpath'
+      - name: Download signed Windows artifacts
+        if: needs.build-windows.outputs.effective_signing == 'signpath'
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: windows-x64
+          path: release-artifacts
+
+      - name: Download unsigned Windows artifacts
+        if: needs.build-windows.outputs.effective_signing == 'unsigned'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: windows-x64-unsigned
           path: release-artifacts
 
       - name: Download final Linux Arch artifacts
@@ -525,10 +715,27 @@ jobs:
           name: linux-deb-arm64
           path: release-artifacts
 
-      - name: Prepare unversioned latest aliases and SHA-256 checksums
+      - name: Download final Linux .rpm artifacts (x86_64)
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: linux-rpm-x86_64
+          path: release-artifacts
+
+      - name: Download final Linux .rpm artifacts (aarch64)
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: linux-rpm-aarch64
+          path: release-artifacts
+
+      - name: Prepare unversioned latest aliases, SHA-256 checksums, and latest.json
+        env:
+          RELEASE_VERSION: ${{ needs.meta.outputs.version }}
+          RELEASE_TAG: ${{ needs.meta.outputs.tag }}
+          RELEASE_NOTES: ${{ inputs.notes || format('TailRemote {0}', needs.meta.outputs.tag) }}
         run: |
           mkdir -p latest-aliases
-          V="${{ needs.meta.outputs.version }}"
+          V="$RELEASE_VERSION"
+          RPM_V="${V//-/\~}"
           [[ -f "release-artifacts/TailRemote-${V}-arm64.dmg" ]] && cp "release-artifacts/TailRemote-${V}-arm64.dmg" "latest-aliases/TailRemote-arm64.dmg"
           [[ -f "release-artifacts/TailRemote-${V}-arm64.zip" ]] && cp "release-artifacts/TailRemote-${V}-arm64.zip" "latest-aliases/TailRemote-arm64.zip"
           [[ -f "release-artifacts/TailRemote-${V}-arm64.tar.xz" ]] && cp "release-artifacts/TailRemote-${V}-arm64.tar.xz" "latest-aliases/TailRemote-arm64.tar.xz"
@@ -541,26 +748,93 @@ jobs:
           done
           [[ -f "release-artifacts/tailremote_${V}_amd64.deb" ]] && cp "release-artifacts/tailremote_${V}_amd64.deb" "latest-aliases/tailremote-amd64.deb"
           [[ -f "release-artifacts/tailremote_${V}_arm64.deb" ]] && cp "release-artifacts/tailremote_${V}_arm64.deb" "latest-aliases/tailremote-arm64.deb"
-          (cd release-artifacts && shopt -s nullglob && sha256sum TailRemote-* tailremote-*.pkg.tar.zst tailremote_*.deb > SHA256SUMS.txt)
+          [[ -f "release-artifacts/tailremote-${RPM_V}-1.x86_64.rpm" ]] && cp "release-artifacts/tailremote-${RPM_V}-1.x86_64.rpm" "latest-aliases/tailremote-x86_64.rpm"
+          [[ -f "release-artifacts/tailremote-${RPM_V}-1.aarch64.rpm" ]] && cp "release-artifacts/tailremote-${RPM_V}-1.aarch64.rpm" "latest-aliases/tailremote-aarch64.rpm"
+          (cd release-artifacts && shopt -s nullglob && sha256sum TailRemote-* tailremote-*.pkg.tar.zst tailremote_*.deb tailremote-*.rpm > SHA256SUMS.txt)
           (cd latest-aliases && shopt -s nullglob && for f in TailRemote-* tailremote-*; do sha256sum "$f" > "${f}.sha256"; done)
+          python3 - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+
+          art_dir = Path("release-artifacts")
+          ver = os.environ["RELEASE_VERSION"]
+          rpm_ver = ver.replace("-", "~")
+          tag = os.environ["RELEASE_TAG"]
+          repo = os.environ["GITHUB_REPOSITORY"]
+          notes = os.environ.get("RELEASE_NOTES") or f"TailRemote {tag}"
+          base = f"https://github.com/{repo}/releases/download/{tag}"
+
+          def sha256(name):
+              p = art_dir / name
+              if not p.is_file():
+                  return None
+              h = hashlib.sha256()
+              with p.open("rb") as f:
+                  for chunk in iter(lambda: f.read(65536), b""):
+                      h.update(chunk)
+              return h.hexdigest()
+
+          def entry(name):
+              digest = sha256(name)
+              if not digest:
+                  return None
+              return {"version": ver, "urls": [f"{base}/{name}"], "sha256": digest}
+
+          platforms = {}
+          mac_zip = f"TailRemote-{ver}-arm64.zip"
+          mac_xz = f"TailRemote-{ver}-arm64.tar.xz"
+          mac_entry = entry(mac_zip)
+          if mac_entry:
+              xz_sha = sha256(mac_xz)
+              if xz_sha:
+                  mac_entry["xzArm64Urls"] = [f"{base}/{mac_xz}"]
+                  mac_entry["xzArm64Sha256"] = xz_sha
+              platforms["macos-arm64"] = mac_entry
+
+          for key, fname in [
+              ("windows-x64", f"TailRemote-{ver}-windows-x64.zip"),
+              ("windows-x64-setup", f"TailRemote-{ver}-windows-x64-setup.exe"),
+              ("linux-deb-amd64", f"tailremote_{ver}_amd64.deb"),
+              ("linux-deb-arm64", f"tailremote_{ver}_arm64.deb"),
+              ("linux-rpm-x86_64", f"tailremote-{rpm_ver}-1.x86_64.rpm"),
+              ("linux-rpm-aarch64", f"tailremote-{rpm_ver}-1.aarch64.rpm"),
+          ]:
+              e = entry(fname)
+              if e:
+                  platforms[key] = e
+
+          arch_pkgs = sorted(p.name for p in art_dir.glob("tailremote-*.pkg.tar.zst"))
+          if arch_pkgs:
+              e = entry(arch_pkgs[0])
+              if e:
+                  platforms["linux-arch-x86_64"] = e
+
+          manifest = {
+              "version": ver,
+              "releaseUrl": f"https://github.com/{repo}/releases/tag/{tag}",
+              "notes": notes,
+              "platforms": platforms,
+          }
+          (art_dir / "latest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+          PY
           ls -la release-artifacts latest-aliases
 
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_NOTES: ${{ inputs.notes || format('TailRemote {0}', needs.meta.outputs.tag) }}
+          WIN_EFFECTIVE_SIGNING: ${{ needs.build-windows.outputs.effective_signing }}
         run: |
           printf '%s' "$RELEASE_NOTES" > release-notes.txt
           V="${{ needs.meta.outputs.version }}"
           TAG="${{ needs.meta.outputs.tag }}"
-          WIN_SIGNING="${{ needs.meta.outputs.windows_signing }}"
           DRAFT="${{ needs.meta.outputs.draft }}"
-          if [[ "$WIN_SIGNING" != "signpath" ]]; then
+          if [[ "$WIN_EFFECTIVE_SIGNING" == "external" ]]; then
             DRAFT="true"
           fi
-          if [[ "$DRAFT" != "true" ]]; then
+          if [[ "$DRAFT" != "true" && "$WIN_EFFECTIVE_SIGNING" != "external" ]]; then
             if [[ ! -f "release-artifacts/TailRemote-${V}-windows-x64.zip" || ! -f "release-artifacts/TailRemote-${V}-windows-x64-setup.exe" ]]; then
-              echo "::error::Refusing to publish non-draft release without signed Windows artifacts."
+              echo "::error::Refusing to publish non-draft release without Windows artifacts."
               exit 1
             fi
           fi
@@ -583,10 +857,10 @@ jobs:
               EXTRA_FLAG="--draft"
             fi
             gh release create "$TAG" release-artifacts/* latest-aliases/* \
-            --title "TailRemote ${TAG}" \
-            --target "$GITHUB_SHA" \
-            --notes-file release-notes.txt \
-            "$EXTRA_FLAG"
+              --title "TailRemote ${TAG}" \
+              --target "$GITHUB_SHA" \
+              --notes-file release-notes.txt \
+              "$EXTRA_FLAG"
           fi
 
       - name: Attest build provenance
@@ -596,10 +870,12 @@ jobs:
             release-artifacts/TailRemote-*
             release-artifacts/tailremote-*.pkg.tar.zst
             release-artifacts/tailremote_*.deb
+            release-artifacts/tailremote-*.rpm
             release-artifacts/SHA256SUMS.txt
+            release-artifacts/latest.json
 
       - name: Upload fallback binaries to Cloudflare R2 (if configured)
-        if: needs.meta.outputs.publish_cloudflare == 'true' && needs.meta.outputs.windows_signing == 'signpath'
+        if: needs.meta.outputs.publish_cloudflare == 'true' && needs.build-windows.outputs.effective_signing == 'signpath'
         env:
           AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}

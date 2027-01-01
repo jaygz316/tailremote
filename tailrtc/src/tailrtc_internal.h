@@ -654,6 +654,12 @@ uint32_t tailrtc_video_frame_packet_count(const tailrtc_rtp_sender_t *sender,
 int tailrtc_transport_start_io(tailrtc_t *rtc);
 
 /* Media TX/RX, pacer, NACK/RTX, RTCP (tailrtc_media.c) */
+enum { TAILRTC_AUDIO_VIDEO_BURST_LIMIT = 262144 };
+int tailrtc_compute_pacer_params(const tailrtc_t *rtc,
+                                 bool refinement, uint64_t now_us,
+                                 double *out_pacing_bps,
+                                 double *out_max_burst_bytes,
+                                 double *out_max_debt_bytes);
 int tailrtc_maybe_send_rtcp_sr(tailrtc_t *rtc);
 void tailrtc_update_playout_delay(tailrtc_t *rtc, double rtt_ms);
 void tailrtc_handle_rtcp_packet(tailrtc_t *rtc, uint8_t *rx_buf, size_t len);

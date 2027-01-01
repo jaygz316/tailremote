@@ -423,14 +423,15 @@ static void run_nack_evicted_keyframe_scenario(void)
     pf.len = sizeof(pframe);
     pf.is_avcc = 1;
     pf.is_keyframe = 0;
-    for (int i = 0; i < 2060; i++) {
-        pf.rtp_timestamp_90khz = 90000u + (uint32_t)(i + 1) * 1500u;
+    const uint32_t evict_count = TAILRTC_HISTORY_SLOTS + 12u;
+    for (uint32_t i = 0; i < evict_count; i++) {
+        pf.rtp_timestamp_90khz = 90000u + (i + 1u) * 1500u;
         int sent = tailrtc_send_video_frame_ex(rtc, &pf);
         if (sent == 0) {
             test_usleep(1000);
             i--;
         }
-        if ((i & 31) == 31) {
+        if ((i & 31u) == 31u) {
             uint8_t rx[2048];
             while (tailrtc_recvfrom(peer_sock, rx, sizeof(rx), 0, NULL, NULL) > 0) {}
         }
@@ -441,13 +442,13 @@ static void run_nack_evicted_keyframe_scenario(void)
         tailrtc_get_stats(rtc, &drain_st);
         uint8_t rx[2048];
         while (tailrtc_recvfrom(peer_sock, rx, sizeof(rx), 0, NULL, NULL) > 0) {}
-        if (drain_st.packets_sent >= 2062u) break;
+        if (drain_st.packets_sent >= evict_count + 2u) break;
         test_usleep(2000);
     }
     {
         tailrtc_stats_t pre_st;
         tailrtc_get_stats(rtc, &pre_st);
-        CHECK(pre_st.packets_sent >= 2062u);
+        CHECK(pre_st.packets_sent >= evict_count + 2u);
     }
     CHECK(atomic_load(&cb_state.keyframe_req_count) == 0);
 

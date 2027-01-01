@@ -237,9 +237,9 @@ jobs:
             -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
             -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=address,undefined"
           cmake --build build-linux-asan --parallel --target \
-            tailremote test_proc test_tailhttp_guards test_wol test_input_xkb test_update_check test_local_auth test_serve_error_log test_tailscale test_tailscale_proxy_peer test_transfer_sanitize test_vaapi_hevc_geom test_vaapi_dmabuf_import test_encoder_sw test_portal_pipewire test_panel_tray test_wayland_wheel test_direct_token_persistence test_direct_host test_direct_share test_sway_displays test_peers_auth test_mdns test_media_clock test_cursor_hash test_host_media_wire test_stylus_wire test_transfer_export test_cli_subcommands
+            tailremote test_proc test_tailhttp_guards test_wol test_input_xkb test_update_check test_local_auth test_serve_error_log test_tailscale test_tailscale_proxy_peer test_transfer_sanitize test_vaapi_hevc_geom test_vaapi_dmabuf_import test_encoder_sw test_portal_pipewire test_panel_tray test_wayland_wheel test_direct_token_persistence test_direct_host test_direct_share test_sway_displays test_peers_auth test_mdns test_media_clock test_cursor_hash test_host_media_wire test_stylus_wire test_transfer_export test_cli_subcommands test_telemetry
           ctest --test-dir build-linux-asan --output-on-failure \
-            -R "^(test_proc|test_tailhttp_guards|test_wol|test_input_xkb|test_update_check|test_local_auth|test_serve_error_log|test_tailscale|test_tailscale_proxy_peer|test_transfer_sanitize|test_vaapi_hevc_geom|test_vaapi_dmabuf_import|test_encoder_sw|test_portal_pipewire|test_portal_gnome|test_portal_clipboard|test_panel_tray|test_wayland_wheel|test_direct_token_persistence|test_direct_protocol|test_direct_share|test_local_key_bind|test_sway_displays|test_peers_auth|test_mdns|test_media_clock|test_cursor_hash|test_host_media_wire|test_stylus_wire|test_transfer_export|test_cli_subcommands)$"
+            -R "^(test_proc|test_tailhttp_guards|test_wol|test_input_xkb|test_update_check|test_local_auth|test_serve_error_log|test_tailscale|test_tailscale_proxy_peer|test_transfer_sanitize|test_vaapi_hevc_geom|test_vaapi_dmabuf_import|test_encoder_sw|test_portal_pipewire|test_portal_gnome|test_portal_clipboard|test_panel_tray|test_wayland_wheel|test_direct_token_persistence|test_direct_protocol|test_direct_share|test_local_key_bind|test_sway_displays|test_peers_auth|test_mdns|test_media_clock|test_cursor_hash|test_host_media_wire|test_stylus_wire|test_transfer_export|test_cli_subcommands|test_telemetry)$"
 
   build-linux-deb:
     name: Linux Host Build, Tests & .deb (${{ matrix.arch }})
@@ -304,8 +304,19 @@ jobs:
           dnf install -y --setopt=install_weak_deps=False \
             cmake ninja-build gcc pkgconf-pkg-config \
             wayland-devel wayland-protocols-devel libdrm-devel pipewire-devel \
-            openssl-devel pam-devel systemd-devel libei-devel rpm-build \
-            python3 binutils dbus-daemon desktop-file-utils
+            openssl openssl-devel pam-devel systemd-devel libei-devel rpm-build \
+            python3 binutils dbus-daemon desktop-file-utils nodejs npm
+          ESBUILD_VERSION="0.28.2"
+          npm install --prefix /opt/tailremote-esbuild --no-save --ignore-scripts "esbuild@${ESBUILD_VERSION}" terser@5.44.1
+          ESBUILD_BIN="/opt/tailremote-esbuild/node_modules/@esbuild/linux-x64/bin/esbuild"
+          if [[ ! -x "$ESBUILD_BIN" ]]; then
+            ESBUILD_BIN="/opt/tailremote-esbuild/node_modules/.bin/esbuild"
+          fi
+          [[ -x "$ESBUILD_BIN" ]] || { echo "::error::Pinned esbuild binary not found in /opt/tailremote-esbuild"; exit 1; }
+          ACTUAL_VER="$("$ESBUILD_BIN" --version)"
+          [[ "$ACTUAL_VER" == "$ESBUILD_VERSION" ]] || { echo "::error::Expected esbuild ${ESBUILD_VERSION}, got ${ACTUAL_VER}"; exit 1; }
+          echo "ESBUILD_PATH=$ESBUILD_BIN" >> "$GITHUB_ENV"
+          echo "TERSER_PATH=/opt/tailremote-esbuild/node_modules/.bin/terser" >> "$GITHUB_ENV"
 
       - name: Build and test Linux host
         run: |
@@ -317,6 +328,7 @@ jobs:
         run: |
           desktop-file-validate linux/packaging/tailremote.desktop
           ldd build-linux/tailremote
+          readelf -lW build-linux/tailremote | grep -q 'GNU_RELRO'
           ./linux/packaging/rpm/build-rpm.sh \
             --binary build-linux/tailremote \
             --version 0.0.0-ci \
@@ -325,6 +337,12 @@ jobs:
           RPM="dist/tailremote-0.0.0~ci-1.x86_64.rpm"
           rpm -qpi "$RPM"
           rpm -qpl "$RPM"
+          TMP_RPM="$(mktemp -d)"
+          (cd "$TMP_RPM" && rpm2cpio "${OLDPWD}/${RPM}" | cpio -idmu --quiet)
+          readelf -lW "${TMP_RPM}/usr/bin/tailremote" | grep -q 'GNU_RELRO'
+          test -f "${TMP_RPM}/usr/share/tailremote/web/app.js"
+          test ! -f "${TMP_RPM}/usr/share/tailremote/web/codec.js"
+          rm -rf "$TMP_RPM"
           rpm -qp --requires "$RPM"
           rpm -qp --recommends "$RPM"
           rpm -qp --scripts "$RPM"

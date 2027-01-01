@@ -101,7 +101,7 @@ mkdir -p "$STAGE_DIR" "$SHLIB_DIR"
 
 install -Dm755 "$BINARY" "${STAGE_DIR}/usr/bin/tailremote"
 if command -v strip >/dev/null 2>&1; then
-    strip --strip-all -R .comment -R .note.gnu.gold-version -R .note.ABI-tag \
+    strip --strip-all -R .comment -R .note.gnu.gold-version \
         "${STAGE_DIR}/usr/bin/tailremote"
 fi
 

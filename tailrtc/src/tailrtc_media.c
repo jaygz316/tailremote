@@ -652,7 +652,8 @@ int tailrtc_drain_tx_slab(tailrtc_t *rtc)
         uint32_t sim_mid_ts = rtc->tx_mid_frame_ts;
         bool drop_head = false;
 
-        for (uint32_t off = 0; off < 16u; ++off) {
+        uint32_t max_batch = rtc->last_audio_send_us ? 8u : 16u;
+        for (uint32_t off = 0; off < max_batch; ++off) {
             uint32_t cidx = 0;
             tailrtc_slab_slot_t *cslot = tailrtc_slab_peek_at(&rtc->tx_slab, off, &cidx);
             if (!cslot) break;
@@ -842,6 +843,10 @@ int tailrtc_drain_tx_slab(tailrtc_t *rtc)
             rtc->protected_batch_count = 0;
         }
         tailrtc_slab_release_read(&rtc->tx_slab, batch_idxs[sent_n - 1u]);
+        if (atomic_load_explicit(&rtc->audio_tail, memory_order_relaxed) !=
+            atomic_load_explicit(&rtc->audio_head, memory_order_acquire)) {
+            tailrtc_drain_audio_ring(rtc);
+        }
         if (sent_n < batch_n) {
             backpressure = 1;
             break;
@@ -1022,6 +1027,11 @@ int tailrtc_drain_tx_slab(tailrtc_t *rtc)
         sent_pkts++;
         sent_bytes += (uint64_t)sent;
         tailrtc_slab_release_read(&rtc->tx_slab, idx);
+        if ((sent_pkts & 15u) == 0u &&
+            atomic_load_explicit(&rtc->audio_tail, memory_order_relaxed) !=
+                atomic_load_explicit(&rtc->audio_head, memory_order_acquire)) {
+            tailrtc_drain_audio_ring(rtc);
+        }
     }
 #endif
 

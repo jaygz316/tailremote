@@ -16,6 +16,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -28,6 +29,7 @@
 #define TR_KDE_DBUS_TIMEOUT_US           1500000ULL
 #define TR_KDE_KSCREEN_MAX_BYTES         (512 * 1024)
 #define TR_KDE_STATE_MAX_BYTES           (64 * 1024)
+#define TR_KDE_PLASMASHELLRC_MAX_BYTES   (128 * 1024)
 
 bool tr_kde_plasma_is_safe_connector(const char *name) {
     if (!name || !name[0]) return false;
@@ -57,6 +59,14 @@ static int cmp_phys_sort_item(const void *a, const void *b) {
     if (pa->orig_idx != pb->orig_idx) {
         return (pa->orig_idx < pb->orig_idx) ? -1 : 1;
     }
+    return 0;
+}
+
+static int cmp_u32_asc(const void *a, const void *b) {
+    uint32_t va = *(const uint32_t *)a;
+    uint32_t vb = *(const uint32_t *)b;
+    if (va < vb) return -1;
+    if (va > vb) return 1;
     return 0;
 }
 
@@ -99,6 +109,7 @@ bool tr_kde_plasma_parse_kscreen_json(const char *json, size_t len,
     for (size_t i = 0; i < n; ++i) {
         const tr_jv_t *o = tr_jv_at(outputs, i);
         if (!tr_jv_is_obj(o)) continue;
+
         const char *name = tr_jv_str(tr_jv_get(o, "name"), "");
         if (!tr_kde_plasma_is_safe_connector(name)) continue;
 
@@ -198,6 +209,296 @@ bool tr_kde_plasma_parse_panel_output(const char *out, int *screen_out,
     if (expect_id) return false;
     if (count_out) *count_out = (ids_out && count > cap) ? cap : count;
     return true;
+}
+
+static tr_kde_panel_loc_t parse_loc_token(const char *tok, size_t len) {
+    if (len == 3 && strncasecmp(tok, "top", 3) == 0) return TR_KDE_LOC_TOP;
+    if (len == 6 && strncasecmp(tok, "bottom", 6) == 0) return TR_KDE_LOC_BOTTOM;
+    if (len == 4 && strncasecmp(tok, "left", 4) == 0) return TR_KDE_LOC_LEFT;
+    if (len == 5 && strncasecmp(tok, "right", 5) == 0) return TR_KDE_LOC_RIGHT;
+    return TR_KDE_LOC_UNKNOWN;
+}
+
+static bool parse_vinfo_full(const char *out, int *vs_out,
+                             int *vw_out, int *vh_out,
+                             int *pw_out, int *ph_out,
+                             tr_kde_panel_info_t *panels_out,
+                             size_t cap, size_t *count_out) {
+    if (vs_out) *vs_out = -1;
+    if (vw_out) *vw_out = 0;
+    if (vh_out) *vh_out = 0;
+    if (pw_out) *pw_out = 0;
+    if (ph_out) *ph_out = 0;
+    if (count_out) *count_out = 0;
+    if (!out) return false;
+
+    const char *p = strstr(out, "vinfo:");
+    if (!p) return false;
+    p += 6;
+
+    char *end = NULL;
+    long vs = strtol(p, &end, 10);
+    if (!end || end == p || *end != ':' || vs < -1 || vs > 1000) return false;
+    p = end + 1;
+
+    long vw = strtol(p, &end, 10);
+    if (!end || end == p || *end != 'x' || vw < 0 || vw > 32768) return false;
+    p = end + 1;
+
+    long vh = strtol(p, &end, 10);
+    if (!end || end == p || vh < 0 || vh > 32768) return false;
+    p = end;
+
+    long pw = 0, ph = 0;
+    if (*p == ':') {
+        p++;
+        pw = strtol(p, &end, 10);
+        if (!end || end == p || *end != 'x' || pw < 0 || pw > 32768) return false;
+        p = end + 1;
+        ph = strtol(p, &end, 10);
+        if (!end || end == p || ph < 0 || ph > 32768) return false;
+        p = end;
+    }
+
+    if (*p != '|') return false;
+    p++;
+
+    if (vs_out) *vs_out = (int)vs;
+    if (vw_out) *vw_out = (int)vw;
+    if (vh_out) *vh_out = (int)vh;
+    if (pw_out) *pw_out = (int)pw;
+    if (ph_out) *ph_out = (int)ph;
+
+    size_t count = 0;
+    bool expect_entry = false;
+    while (*p && *p != '\n' && *p != '\r') {
+        while (*p == ' ' || *p == '\t') p++;
+        if (!*p || *p == '\n' || *p == '\r') {
+            if (expect_entry) return false;
+            break;
+        }
+        if (!isdigit((unsigned char)*p)) return false;
+        errno = 0;
+        unsigned long id = strtoul(p, &end, 10);
+        if (errno != 0 || !end || end == p || id == 0 || id > UINT32_MAX || *end != ':') {
+            return false;
+        }
+        p = end + 1;
+
+        long scr = strtol(p, &end, 10);
+        if (!end || end == p || *end != ':' || scr < -1 || scr > 1000) return false;
+        p = end + 1;
+
+        const char *loc_start = p;
+        while (*p && *p != ':' && *p != ',' && *p != '\n' && *p != '\r') p++;
+        if (*p != ':') return false;
+        tr_kde_panel_loc_t loc = parse_loc_token(loc_start, (size_t)(p - loc_start));
+        p++;
+
+        const char *ff_start = p;
+        while (*p && *p != ',' && *p != '\n' && *p != '\r' && *p != ' ' && *p != '\t') p++;
+        size_t ff_len = (size_t)(p - ff_start);
+        bool vertical = false;
+        if (ff_len == 8 && strncasecmp(ff_start, "vertical", 8) == 0) {
+            vertical = true;
+        } else if (ff_len == 10 && strncasecmp(ff_start, "horizontal", 10) == 0) {
+            vertical = false;
+        } else {
+            return false;
+        }
+
+        if (panels_out && count < cap) {
+            panels_out[count].id = (uint32_t)id;
+            panels_out[count].screen = (int)scr;
+            panels_out[count].loc = loc;
+            panels_out[count].vertical = vertical;
+        }
+        count++;
+        expect_entry = false;
+
+        while (*p == ' ' || *p == '\t') p++;
+        if (*p == ',') {
+            p++;
+            expect_entry = true;
+            continue;
+        }
+        if (*p == '\0' || *p == '\n' || *p == '\r') break;
+        return false;
+    }
+    if (expect_entry) return false;
+    if (count_out) *count_out = (panels_out && count > cap) ? cap : count;
+    return true;
+}
+
+bool tr_kde_plasma_parse_vinfo_output(const char *out, int *vs_out,
+                                      int *vw_out, int *vh_out,
+                                      tr_kde_panel_info_t *panels_out,
+                                      size_t cap, size_t *count_out) {
+    return parse_vinfo_full(out, vs_out, vw_out, vh_out, NULL, NULL,
+                            panels_out, cap, count_out);
+}
+
+bool tr_kde_plasma_parse_kwin_docks(const char *csv,
+                                    tr_kde_panel_loc_t *locs_out,
+                                    size_t cap, size_t *count_out) {
+    if (count_out) *count_out = 0;
+    if (!csv) return false;
+
+    const char *p = csv;
+    size_t count = 0;
+    bool expect_tok = false;
+    while (*p && *p != '\n' && *p != '\r') {
+        while (*p == ' ' || *p == '\t') p++;
+        if (!*p || *p == '\n' || *p == '\r') {
+            if (expect_tok) return false;
+            break;
+        }
+        const char *start = p;
+        while (*p && *p != ',' && *p != '\n' && *p != '\r' && *p != ' ' && *p != '\t') p++;
+        tr_kde_panel_loc_t loc = parse_loc_token(start, (size_t)(p - start));
+        if (loc == TR_KDE_LOC_UNKNOWN) return false;
+        if (locs_out && count < cap) {
+            locs_out[count] = loc;
+        }
+        count++;
+        expect_tok = false;
+
+        while (*p == ' ' || *p == '\t') p++;
+        if (*p == ',') {
+            p++;
+            expect_tok = true;
+            continue;
+        }
+        if (*p == '\0' || *p == '\n' || *p == '\r') break;
+        return false;
+    }
+    if (expect_tok) return false;
+    if (count_out) *count_out = (locs_out && count > cap) ? cap : count;
+    return true;
+}
+
+bool tr_kde_plasma_plasmashellrc_matches_dim(const char *rc_text,
+                                             uint32_t panel_id,
+                                             bool vertical,
+                                             int target_dim,
+                                             int primary_dim) {
+    if (!rc_text || panel_id == 0 || target_dim <= 0 || target_dim == primary_dim) {
+        return false;
+    }
+    char needle[96];
+    int n = snprintf(needle, sizeof(needle), "[PlasmaViews][Panel %u][%s%d]",
+                     panel_id, vertical ? "Vertical" : "Horizontal", target_dim);
+    if (n <= 0 || (size_t)n >= sizeof(needle)) return false;
+    size_t nlen = (size_t)n;
+
+    const char *p = rc_text;
+    while (*p) {
+        if (strncmp(p, needle, nlen) == 0) {
+            char after = p[nlen];
+            if (after == '\0' || after == '\n' || after == '\r') {
+                return true;
+            }
+        }
+        while (*p && *p != '\n') p++;
+        if (*p == '\n') p++;
+    }
+    return false;
+}
+
+static bool u32_in_list(uint32_t val, const uint32_t *list, size_t count) {
+    for (size_t i = 0; i < count; ++i) {
+        if (list[i] == val) return true;
+    }
+    return false;
+}
+
+size_t tr_kde_plasma_select_virtual_panels(
+    int vs, int virt_w, int virt_h, int primary_w, int primary_h,
+    const tr_kde_panel_info_t *panels, size_t panel_count,
+    const uint32_t *baseline_ids, size_t baseline_count,
+    const tr_kde_panel_loc_t *kwin_dock_locs, size_t kwin_dock_count,
+    bool have_kwin_docks, const char *plasmashellrc_text,
+    uint32_t *out_ids, size_t out_cap) {
+    if (!panels || panel_count == 0 || !out_ids || out_cap == 0 || vs < 0) {
+        return 0;
+    }
+
+    size_t n = panel_count <= TR_KDE_MAX_PANELS ? panel_count : TR_KDE_MAX_PANELS;
+    bool selected[TR_KDE_MAX_PANELS] = {false};
+    bool dock_used[TR_KDE_MAX_PANELS] = {false};
+    size_t dn = (kwin_dock_locs && kwin_dock_count > 0)
+        ? (kwin_dock_count <= TR_KDE_MAX_PANELS ? kwin_dock_count : TR_KDE_MAX_PANELS)
+        : 0;
+    size_t out_n = 0;
+
+    /* Rule 1: Direct screen match. */
+    for (size_t i = 0; i < n; ++i) {
+        if (panels[i].id == 0 || panels[i].screen != vs) continue;
+        selected[i] = true;
+        if (!u32_in_list(panels[i].id, out_ids, out_n) && out_n < out_cap) {
+            out_ids[out_n++] = panels[i].id;
+        }
+        if (have_kwin_docks && panels[i].loc != TR_KDE_LOC_UNKNOWN) {
+            for (size_t d = 0; d < dn; ++d) {
+                if (!dock_used[d] && kwin_dock_locs[d] == panels[i].loc) {
+                    dock_used[d] = true;
+                    break;
+                }
+            }
+        }
+    }
+
+    /* Rule 2: KWin-verified catch for Plasma 6.8 p.screen===0 bug (newest ID first). */
+    if (have_kwin_docks) {
+        bool visited[TR_KDE_MAX_PANELS] = {false};
+        for (;;) {
+            size_t best_idx = n;
+            uint32_t best_id = 0;
+            for (size_t i = 0; i < n; ++i) {
+                if (visited[i] || selected[i]) continue;
+                if (panels[i].id == 0 || panels[i].screen != 0) continue;
+                if (baseline_ids && u32_in_list(panels[i].id, baseline_ids, baseline_count)) continue;
+                if (panels[i].id >= best_id) {
+                    best_id = panels[i].id;
+                    best_idx = i;
+                }
+            }
+            if (best_idx == n) break;
+            visited[best_idx] = true;
+
+            if (panels[best_idx].loc == TR_KDE_LOC_UNKNOWN) continue;
+            for (size_t d = 0; d < dn; ++d) {
+                if (!dock_used[d] && kwin_dock_locs[d] == panels[best_idx].loc) {
+                    dock_used[d] = true;
+                    selected[best_idx] = true;
+                    if (!u32_in_list(panels[best_idx].id, out_ids, out_n) && out_n < out_cap) {
+                        out_ids[out_n++] = panels[best_idx].id;
+                    }
+                    break;
+                }
+            }
+        }
+    } else if (plasmashellrc_text && plasmashellrc_text[0]) {
+        /* Rule 3: Fallback using plasmashellrc [Horizontal<N>]/[Vertical<N>] hint. */
+        for (size_t i = 0; i < n; ++i) {
+            if (selected[i] || panels[i].id == 0 || panels[i].screen != 0) continue;
+            if (baseline_ids && u32_in_list(panels[i].id, baseline_ids, baseline_count)) continue;
+            int target_dim = panels[i].vertical ? virt_h : virt_w;
+            int primary_dim = panels[i].vertical ? primary_h : primary_w;
+            if (tr_kde_plasma_plasmashellrc_matches_dim(plasmashellrc_text, panels[i].id,
+                                                        panels[i].vertical, target_dim, primary_dim)) {
+                selected[i] = true;
+                if (!u32_in_list(panels[i].id, out_ids, out_n) && out_n < out_cap) {
+                    out_ids[out_n++] = panels[i].id;
+                }
+            }
+        }
+    }
+
+    if (out_n > 1) {
+        qsort(out_ids, out_n, sizeof(out_ids[0]), cmp_u32_asc);
+    }
+    return out_n;
 }
 
 bool tr_kde_plasma_state_path(char *out, size_t cap) {
@@ -322,6 +623,8 @@ static uint64_t g_kde_gen = 0;
 static int g_worker_count = 0;
 static bool g_restore_completed = false;
 static char g_active_connector[64] = {0};
+static uint32_t g_baseline_ids[TR_KDE_MAX_PANELS];
+static size_t g_baseline_count = 0;
 
 typedef struct {
     uint64_t gen;
@@ -342,6 +645,12 @@ static void sleep_ms_guarded(uint64_t gen, int total_ms) {
         usleep((useconds_t)step * 1000u);
         left -= step;
     }
+}
+
+static uint64_t now_mono_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)(ts.tv_nsec / 1000000ULL);
 }
 
 static bool plasmashell_eval_script(const char *script, char *out, size_t out_cap) {
@@ -369,6 +678,230 @@ static bool plasmashell_eval_script(const char *script, char *out, size_t out_ca
     sd_bus_message_unref(reply);
     sd_bus_flush_close_unref(bus);
     return ok;
+}
+
+static bool query_plasmashell_vinfo(const char *connector,
+                                    int *vs_out, int *vw_out, int *vh_out,
+                                    int *pw_out, int *ph_out,
+                                    tr_kde_panel_info_t *panels_out,
+                                    size_t cap, size_t *count_out) {
+    if (!tr_kde_plasma_is_safe_connector(connector)) return false;
+
+    char script[768];
+    int sn = snprintf(script, sizeof(script),
+        "(function(){"
+        "var vs=screenForConnector('%s');"
+        "var g=(vs>=0)?screenGeometry(vs):null;"
+        "var pg=screenGeometry(0);"
+        "var vw=(g&&g.width>0)?Math.round(g.width):0;"
+        "var vh=(g&&g.height>0)?Math.round(g.height):0;"
+        "var pw=(pg&&pg.width>0)?Math.round(pg.width):0;"
+        "var ph=(pg&&pg.height>0)?Math.round(pg.height):0;"
+        "var ps=panels();"
+        "var arr=[];"
+        "for(var i=0;i<ps.length;i++){"
+        "var p=ps[i];"
+        "var ff=(p.formFactor==='vertical')?'vertical':'horizontal';"
+        "arr.push(p.id+':'+p.screen+':'+p.location+':'+ff);"
+        "}"
+        "print('vinfo:'+vs+':'+vw+'x'+vh+':'+pw+'x'+ph+'|'+arr.join(','));"
+        "})();",
+        connector);
+    if (sn <= 0 || (size_t)sn >= sizeof(script)) return false;
+
+    char res[2048];
+    if (!plasmashell_eval_script(script, res, sizeof(res))) return false;
+    return parse_vinfo_full(res, vs_out, vw_out, vh_out, pw_out, ph_out,
+                            panels_out, cap, count_out);
+}
+
+static char *read_plasmashellrc_alloc(void) {
+    char path[PATH_MAX];
+    const char *xdg = getenv("XDG_CONFIG_HOME");
+    int n = 0;
+    if (xdg && xdg[0]) {
+        n = snprintf(path, sizeof(path), "%s/plasmashellrc", xdg);
+    } else {
+        const char *home = getenv("HOME");
+        if (!home || !home[0]) return NULL;
+        n = snprintf(path, sizeof(path), "%s/.config/plasmashellrc", home);
+    }
+    if (n <= 0 || (size_t)n >= sizeof(path)) return NULL;
+
+    int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (fd < 0) return NULL;
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0) {
+        close(fd);
+        return NULL;
+    }
+    size_t to_read = (size_t)st.st_size;
+    if (to_read > TR_KDE_PLASMASHELLRC_MAX_BYTES) {
+        to_read = TR_KDE_PLASMASHELLRC_MAX_BYTES;
+    }
+    char *buf = (char *)malloc(to_read + 1);
+    if (!buf) {
+        close(fd);
+        return NULL;
+    }
+    size_t got = 0;
+    while (got < to_read) {
+        ssize_t r = read(fd, buf + got, to_read - got);
+        if (r < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        if (r == 0) break;
+        got += (size_t)r;
+    }
+    close(fd);
+    buf[got] = '\0';
+    return buf;
+}
+
+typedef struct {
+    bool received;
+    char csv[512];
+} kwin_probe_ctx_t;
+
+static int on_kwin_probe_report(sd_bus_message *m, void *userdata, sd_bus_error *ret_error) {
+    (void)ret_error;
+    kwin_probe_ctx_t *ctx = (kwin_probe_ctx_t *)userdata;
+    const char *csv = NULL;
+    if (sd_bus_message_read(m, "s", &csv) >= 0 && ctx) {
+        snprintf(ctx->csv, sizeof(ctx->csv), "%s", csv ? csv : "");
+        ctx->received = true;
+    }
+    return sd_bus_reply_method_return(m, "");
+}
+
+static const sd_bus_vtable k_kwin_probe_vtable[] = {
+    SD_BUS_VTABLE_START(0),
+    SD_BUS_METHOD("Report", "s", "", on_kwin_probe_report, SD_BUS_VTABLE_UNPRIVILEGED),
+    SD_BUS_VTABLE_END
+};
+
+static bool query_kwin_virtual_docks(const char *connector,
+                                     tr_kde_panel_loc_t *locs_out,
+                                     size_t cap, size_t *count_out) {
+    if (count_out) *count_out = 0;
+    if (!tr_kde_plasma_is_safe_connector(connector)) return false;
+
+    sd_bus *bus = NULL;
+    if (sd_bus_open_user(&bus) < 0 || !bus) return false;
+    (void)sd_bus_set_method_call_timeout(bus, 1000000ULL);
+
+    const char *unique_name = NULL;
+    if (sd_bus_get_unique_name(bus, &unique_name) < 0 || !unique_name || !unique_name[0]) {
+        sd_bus_flush_close_unref(bus);
+        return false;
+    }
+
+    kwin_probe_ctx_t ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    sd_bus_slot *vtable_slot = NULL;
+    if (sd_bus_add_object_vtable(bus, &vtable_slot, "/TailRemoteKdeProbe",
+                                 "org.tailremote.KdeProbe", k_kwin_probe_vtable, &ctx) < 0) {
+        sd_bus_flush_close_unref(bus);
+        return false;
+    }
+
+    const char *rt = getenv("XDG_RUNTIME_DIR");
+    if (!rt || !rt[0]) rt = "/tmp";
+    char script_path[PATH_MAX];
+    int pn = snprintf(script_path, sizeof(script_path), "%s/tailremote-kwin-probe-XXXXXX.js", rt);
+    if (pn <= 0 || (size_t)pn >= sizeof(script_path)) {
+        sd_bus_slot_unref(vtable_slot);
+        sd_bus_flush_close_unref(bus);
+        return false;
+    }
+
+    int fd = mkstemps(script_path, 3);
+    if (fd < 0) {
+        sd_bus_slot_unref(vtable_slot);
+        sd_bus_flush_close_unref(bus);
+        return false;
+    }
+
+    char script[1536];
+    int sn = snprintf(script, sizeof(script),
+        "(function(){"
+        "var target='%s';"
+        "var list=workspace.windowList?workspace.windowList():[];"
+        "var edges=[];"
+        "for(var i=0;i<list.length;++i){"
+        "var w=list[i];"
+        "if(!w||!w.dock||!w.output)continue;"
+        "if(String(w.output.name||'')!==target)continue;"
+        "var fg=w.frameGeometry;"
+        "var og=w.output.geometry;"
+        "var edge='bottom';"
+        "if(fg&&og){"
+        "if(fg.width>=fg.height){"
+        "edge=((fg.y-og.y)<((og.y+og.height)-(fg.y+fg.height)))?'top':'bottom';"
+        "}else{"
+        "edge=((fg.x-og.x)<((og.x+og.width)-(fg.x+fg.width)))?'left':'right';"
+        "}"
+        "}"
+        "edges.push(edge);"
+        "}"
+        "callDBus('%s','/TailRemoteKdeProbe','org.tailremote.KdeProbe','Report',edges.join(','));"
+        "})();",
+        connector, unique_name);
+    bool wrote = (sn > 0 && (size_t)sn < sizeof(script) &&
+                  write(fd, script, (size_t)sn) == (ssize_t)sn);
+    close(fd);
+    if (!wrote) {
+        (void)unlink(script_path);
+        sd_bus_slot_unref(vtable_slot);
+        sd_bus_flush_close_unref(bus);
+        return false;
+    }
+
+    (void)sd_bus_call_method(bus, "org.kde.KWin", "/Scripting",
+                             "org.kde.kwin.Scripting", "unloadScript",
+                             NULL, NULL, "s", "tailremote_vdisp_probe");
+    sd_bus_message *reply = NULL;
+    int script_id = -1;
+    int r = sd_bus_call_method(bus, "org.kde.KWin", "/Scripting",
+                               "org.kde.kwin.Scripting", "loadScript",
+                               NULL, &reply, "ss", script_path, "tailremote_vdisp_probe");
+    if (r >= 0 && reply) {
+        (void)sd_bus_message_read(reply, "i", &script_id);
+    }
+    sd_bus_message_unref(reply);
+
+    if (r >= 0 && script_id >= 0) {
+        char obj_path[64];
+        snprintf(obj_path, sizeof(obj_path), "/Scripting/Script%d", script_id);
+        if (sd_bus_call_method(bus, "org.kde.KWin", obj_path,
+                               "org.kde.kwin.Script", "run",
+                               NULL, NULL, "") >= 0 ||
+            sd_bus_call_method(bus, "org.kde.KWin", "/Scripting",
+                               "org.kde.kwin.Scripting", "start",
+                               NULL, NULL, "") >= 0) {
+            uint64_t deadline = now_mono_ms() + 500ULL;
+            while (!ctx.received) {
+                int pr = sd_bus_process(bus, NULL);
+                if (pr > 0) continue;
+                if (pr < 0) break;
+                uint64_t now = now_mono_ms();
+                if (now >= deadline) break;
+                uint64_t rem_us = (deadline - now) * 1000ULL;
+                (void)sd_bus_wait(bus, rem_us);
+            }
+        }
+        (void)sd_bus_call_method(bus, "org.kde.KWin", "/Scripting",
+                                 "org.kde.kwin.Scripting", "unloadScript",
+                                 NULL, NULL, "s", "tailremote_vdisp_probe");
+    }
+
+    (void)unlink(script_path);
+    sd_bus_slot_unref(vtable_slot);
+    sd_bus_flush_close_unref(bus);
+
+    if (!ctx.received) return false;
+    return tr_kde_plasma_parse_kwin_docks(ctx.csv, locs_out, cap, count_out);
 }
 
 static bool query_kscreen_plan(const char *mapping_id_hint, tr_kde_kscreen_plan_t *plan) {
@@ -511,14 +1044,37 @@ static void *kde_on_created_worker(void *raw_arg) {
 
         if (vs >= 0 && gen_is_current(my_gen)) {
             tr_kde_panel_state_t st;
+            memset(&st, 0, sizeof(st));
             if (tr_kde_plasma_state_load(&st) && st.count > 0 && gen_is_current(my_gen)) {
                 restore_saved_panels(plan.virtual_name, &st);
             }
-            pthread_mutex_lock(&g_kde_mu);
-            if (g_kde_gen == my_gen) {
-                g_restore_completed = true;
+
+            tr_kde_panel_info_t cur_panels[TR_KDE_MAX_PANELS];
+            size_t cur_count = 0;
+            int cur_vs = -1, cur_vw = 0, cur_vh = 0, cur_pw = 0, cur_ph = 0;
+            if (gen_is_current(my_gen) &&
+                query_plasmashell_vinfo(plan.virtual_name, &cur_vs, &cur_vw, &cur_vh,
+                                        &cur_pw, &cur_ph, cur_panels, TR_KDE_MAX_PANELS,
+                                        &cur_count)) {
+                pthread_mutex_lock(&g_kde_mu);
+                if (g_kde_gen == my_gen) {
+                    g_baseline_count = 0;
+                    for (size_t i = 0; i < cur_count && g_baseline_count < TR_KDE_MAX_PANELS; ++i) {
+                        if (cur_panels[i].screen != cur_vs &&
+                            !u32_in_list(cur_panels[i].id, st.panel_ids, st.count)) {
+                            g_baseline_ids[g_baseline_count++] = cur_panels[i].id;
+                        }
+                    }
+                    g_restore_completed = true;
+                }
+                pthread_mutex_unlock(&g_kde_mu);
+            } else {
+                pthread_mutex_lock(&g_kde_mu);
+                if (g_kde_gen == my_gen) {
+                    g_restore_completed = true;
+                }
+                pthread_mutex_unlock(&g_kde_mu);
             }
-            pthread_mutex_unlock(&g_kde_mu);
         }
     }
 
@@ -547,6 +1103,7 @@ void tr_kde_plasma_on_virtual_created(const char *mapping_id) {
     uint64_t next_gen = ++g_kde_gen;
     g_restore_completed = false;
     g_active_connector[0] = '\0';
+    g_baseline_count = 0;
     arg->gen = next_gen;
     g_worker_count++;
     pthread_mutex_unlock(&g_kde_mu);
@@ -575,6 +1132,8 @@ void tr_kde_plasma_on_virtual_removing(const char *mapping_id) {
 #else
     char connector[64] = {0};
     bool can_snapshot = false;
+    uint32_t baseline_ids[TR_KDE_MAX_PANELS];
+    size_t baseline_count = 0;
 
     pthread_mutex_lock(&g_kde_mu);
     ++g_kde_gen;
@@ -588,6 +1147,11 @@ void tr_kde_plasma_on_virtual_removing(const char *mapping_id) {
         snprintf(connector, sizeof(connector), "%s", TR_KDE_DEFAULT_VIRTUAL_CONNECTOR);
     }
     g_active_connector[0] = '\0';
+    baseline_count = g_baseline_count;
+    if (baseline_count > 0) {
+        memcpy(baseline_ids, g_baseline_ids, baseline_count * sizeof(baseline_ids[0]));
+    }
+    g_baseline_count = 0;
 
     if (g_worker_count > 0) {
         struct timespec ts;
@@ -608,36 +1172,36 @@ void tr_kde_plasma_on_virtual_removing(const char *mapping_id) {
     if (!can_snapshot) return;
     if (!tr_kde_plasma_is_safe_connector(connector)) return;
 
-    char script[512];
-    int sn = snprintf(script, sizeof(script),
-        "(function(){"
-        "var vs=screenForConnector('%s');"
-        "if(vs<0){print('panels:-1:');return;}"
-        "var ps=panels();"
-        "var ids=[];"
-        "for(var i=0;i<ps.length;i++){"
-        "var p=ps[i];"
-        "if(p.screen===vs){"
-        "p.currentConfigGroup=[];"
-        "p.writeConfig('lastScreen',vs);"
-        "ids.push(p.id);"
-        "}"
-        "}"
-        "print('panels:'+vs+':'+ids.join(','));"
-        "})();",
-        connector);
-    if (sn <= 0 || (size_t)sn >= sizeof(script)) return;
+    int vs = -1, vw = 0, vh = 0, pw = 0, ph = 0;
+    tr_kde_panel_info_t panels[TR_KDE_MAX_PANELS];
+    size_t panel_count = 0;
+    if (!query_plasmashell_vinfo(connector, &vs, &vw, &vh, &pw, &ph,
+                                 panels, TR_KDE_MAX_PANELS, &panel_count) ||
+        vs < 0) {
+        return;
+    }
 
-    char res[1024];
-    if (!plasmashell_eval_script(script, res, sizeof(res))) return;
+    tr_kde_panel_loc_t kwin_docks[TR_KDE_MAX_PANELS];
+    size_t kwin_dock_count = 0;
+    bool have_kwin_docks = query_kwin_virtual_docks(connector, kwin_docks,
+                                                    TR_KDE_MAX_PANELS, &kwin_dock_count);
+    char *rc_text = have_kwin_docks ? NULL : read_plasmashellrc_alloc();
 
     tr_kde_panel_state_t st;
     memset(&st, 0, sizeof(st));
     snprintf(st.connector, sizeof(st.connector), "%s", connector);
-    int vs = -1;
-    if (tr_kde_plasma_parse_panel_output(res, &vs, st.panel_ids, TR_KDE_MAX_PANELS, &st.count) &&
-        vs >= 0) {
-        (void)tr_kde_plasma_state_save(&st);
+    st.count = tr_kde_plasma_select_virtual_panels(
+        vs, vw, vh, pw, ph, panels, panel_count,
+        baseline_ids, baseline_count,
+        kwin_docks, kwin_dock_count, have_kwin_docks,
+        rc_text, st.panel_ids, TR_KDE_MAX_PANELS);
+    free(rc_text);
+
+    if (st.count > 0) {
+        /* Commit screen=vs and lastScreen=vs BEFORE KWin closes the virtual output. */
+        restore_saved_panels(connector, &st);
+        usleep(150000);
     }
+    (void)tr_kde_plasma_state_save(&st);
 #endif
 }

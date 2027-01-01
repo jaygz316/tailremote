@@ -9,7 +9,9 @@
 extern "C" {
 #endif
 
-#define TR_UPDATE_DEFAULT_URL "https://updates.tailremote.com/latest.json"
+#ifndef TR_UPDATE_DEFAULT_URL
+#define TR_UPDATE_DEFAULT_URL "https://github.com/jaygz316/tailremote/releases/latest/download/latest.json"
+#endif
 
 typedef struct {
     bool available;

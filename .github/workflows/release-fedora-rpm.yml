@@ -1,0 +1,120 @@
+name: Release Fedora RPM
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version override (e.g. 2.6.1); defaults to git tag'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    name: Build & Publish Fedora RPM (x86_64)
+    runs-on: ubuntu-latest
+    container:
+      image: fedora:43
+    steps:
+      - name: Install build dependencies
+        run: |
+          dnf install -y --setopt=install_weak_deps=False \
+            git gcc g++ cmake ninja-build pkgconf-pkg-config rpm-build \
+            python3 nodejs openssl-devel libdrm-devel wayland-devel \
+            wayland-protocols-devel pipewire-devel systemd-devel \
+            libei-devel libcurl-devel libxkbcommon-devel cairo-devel \
+            pango-devel dbus-daemon gh
+
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+
+      - name: Determine version
+        id: ver
+        shell: bash
+        run: |
+          set -euo pipefail
+          raw="${{ inputs.version }}"
+          if [[ -z "$raw" ]]; then
+            if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+              raw="${GITHUB_REF#refs/tags/v}"
+            else
+              raw="$(git describe --tags --abbrev=0 2>/dev/null | sed 's/^v//' || echo '0.0.0')"
+            fi
+          fi
+          ver="${raw#v}"
+          echo "version=${ver}" >> "$GITHUB_OUTPUT"
+          echo "tag=v${ver}" >> "$GITHUB_OUTPUT"
+
+      - name: Configure, build, and test
+        shell: bash
+        run: |
+          set -euo pipefail
+          VER="${{ steps.ver.outputs.version }}"
+          cmake -S linux -B linux/build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DTAILREMOTE_VERSION="${VER}"
+          cmake --build linux/build --parallel
+          ctest --test-dir linux/build --output-on-failure
+
+      - name: Build RPM, checksums, and latest.json
+        shell: bash
+        run: |
+          set -euo pipefail
+          VER="${{ steps.ver.outputs.version }}"
+          TAG="${{ steps.ver.outputs.tag }}"
+          ./linux/packaging/rpm/build-rpm.sh \
+            --binary linux/build/tailremote \
+            --version "${VER}" \
+            --arch x86_64 \
+            --out-dir dist
+          RPM_FILE="tailremote-${VER//-/\~}-1.x86_64.rpm"
+          (cd dist && sha256sum "${RPM_FILE}" > SHA256SUMS.txt)
+          SHA="$(awk '{print $1}' dist/SHA256SUMS.txt)"
+          cat > dist/latest.json <<EOF
+          {
+            "version": "${VER}",
+            "releaseUrl": "https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}",
+            "notes": "Fedora RPM build for ${TAG}.",
+            "platforms": {
+              "linux-rpm-x86_64": {
+                "version": "${VER}",
+                "urls": [
+                  "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${RPM_FILE}"
+                ],
+                "sha256": "${SHA}"
+              }
+            }
+          }
+          EOF
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: tailremote-fedora-rpm-x86_64
+          path: |
+            dist/*.rpm
+            dist/SHA256SUMS.txt
+            dist/latest.json
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${{ steps.ver.outputs.tag }}"
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" dist/*.rpm dist/SHA256SUMS.txt dist/latest.json --clobber
+          else
+            gh release create "${TAG}" dist/*.rpm dist/SHA256SUMS.txt dist/latest.json \
+              --title "TailRemote ${TAG}" \
+              --notes "Automated Fedora RPM release for ${TAG}."
+          fi

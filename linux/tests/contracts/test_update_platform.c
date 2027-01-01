@@ -187,7 +187,7 @@ static void test_rpm_manifest_and_commands(void) {
         good_sha, "linux-rpm-aarch64", cmd, sizeof(cmd)));
     PCHECK(strstr(cmd, "evil.example.com") == NULL);
     PCHECK(strstr(cmd, "f=\"$d/tailremote-2.6.2-1.aarch64.rpm\"") != NULL);
-    PCHECK(strstr(cmd, "'https://github.com/LewisOrton/tailremote/releases/download/v2.6.2/tailremote-2.6.2-1.aarch64.rpm'") != NULL);
+    PCHECK(strstr(cmd, "'https://github.com/jaygz316/tailremote/releases/download/v2.6.2/tailremote-2.6.2-1.aarch64.rpm'") != NULL);
     PCHECK(strstr(cmd, "sudo dnf install -y \"$f\"") != NULL);
 }
 

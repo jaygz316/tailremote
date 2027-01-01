@@ -70,6 +70,7 @@ fi
 %endif
 %{_bindir}/tailremote
 %{_userunitdir}/tailremote-host.service
+%{_prefix}/lib/firewalld/services/tailremote.xml
 %{_datadir}/tailremote/
 %{_datadir}/applications/tailremote.desktop
 %{_datadir}/icons/hicolor/scalable/apps/tailremote.svg

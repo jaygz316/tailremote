@@ -549,7 +549,7 @@ bool tr_update_format_command_for_platform(const char *latest_version, const cha
     } else if (is_rpm) {
         const char *rpm_arch = strcmp(plat, "linux-rpm-aarch64") == 0 ? "aarch64" : "x86_64";
         snprintf(url_buf, sizeof(url_buf),
-                 "https://github.com/LewisOrton/tailremote/releases/download/v%s/tailremote-%s-1.%s.rpm",
+                 "https://github.com/jaygz316/tailremote/releases/download/v%s/tailremote-%s-1.%s.rpm",
                  norm_ver, norm_ver, rpm_arch);
     } else {
         snprintf(url_buf, sizeof(url_buf),

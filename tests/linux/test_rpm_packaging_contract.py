@@ -50,6 +50,7 @@ class RpmPackagingContractTest(unittest.TestCase):
         for fpath in (
             "%{_bindir}/tailremote",
             "%{_userunitdir}/tailremote-host.service",
+            "%{_prefix}/lib/firewalld/services/tailremote.xml",
             "%{_datadir}/tailremote/",
             "%{_datadir}/applications/tailremote.desktop",
             "%{_datadir}/icons/hicolor/scalable/apps/tailremote.svg",
@@ -178,6 +179,7 @@ class RpmPackagingContractTest(unittest.TestCase):
             for expected in (
                 "/usr/bin/tailremote",
                 "/usr/lib/systemd/user/tailremote-host.service",
+                "/usr/lib/firewalld/services/tailremote.xml",
                 "/usr/share/applications/tailremote.desktop",
                 "/usr/share/icons/hicolor/scalable/apps/tailremote.svg",
                 "/usr/share/tailremote/web/index.html",

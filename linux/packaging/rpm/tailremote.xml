@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<service>
+  <short>TailRemote</short>
+  <description>TailRemote native Wayland remote desktop host direct-network ports.</description>
+  <port protocol="tcp" port="7443"/>
+  <port protocol="tcp" port="7444"/>
+</service>

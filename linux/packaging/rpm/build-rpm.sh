@@ -116,6 +116,8 @@ fi
 
 install -Dm644 "${SOURCE_DIR}/linux/packaging/tailremote-host.service" \
     "${STAGE_DIR}/usr/lib/systemd/user/tailremote-host.service"
+install -Dm644 "${SOURCE_DIR}/linux/packaging/rpm/tailremote.xml" \
+    "${STAGE_DIR}/usr/lib/firewalld/services/tailremote.xml"
 install -Dm755 "${SOURCE_DIR}/linux/packaging/waybar-tailremote.sh" \
     "${STAGE_DIR}/usr/share/tailremote/waybar-tailremote.sh"
 install -Dm644 "${SOURCE_DIR}/linux/packaging/tailremote.desktop" \

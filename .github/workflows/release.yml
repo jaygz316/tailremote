@@ -608,7 +608,7 @@ jobs:
         run: |
           dnf install -y --setopt=install_weak_deps=False \
             git gcc cmake ninja-build pkgconf-pkg-config rpm-build \
-            python3 binutils openssl openssl-devel libdrm-devel wayland-devel \
+            python3 binutils openssl openssl-devel pam-devel libdrm-devel wayland-devel \
             wayland-protocols-devel pipewire-devel systemd-devel \
             libei-devel dbus-daemon desktop-file-utils libxkbcommon xkeyboard-config nodejs npm
           dnf install -y --enablerepo=fedora-cisco-openh264 --setopt=install_weak_deps=False openh264

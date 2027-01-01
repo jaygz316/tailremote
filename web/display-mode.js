@@ -1,5 +1,10 @@
 import { api } from './api.js';
 import { applyDomI18n, t } from './i18n.js';
+import {
+  extractVirtualDisplaySpec,
+  readVirtualDisplayPref,
+  saveVirtualDisplayPref,
+} from './virtual-display-prefs.js';
 
 const size = (width, height) => width + ' × ' + height;
 let displayModeVersion = 0;
@@ -240,8 +245,10 @@ export function displayModeControls(content, id, onChange, initialHost, sessionI
     try {
       if (action === 'virtual') {
         const route = hasVirtual ? '/api/displays/virtual/mode' : '/api/displays';
-        const next = await api(route, 'POST', target(matchScale() === '2', true));
+        const virtualTarget = target(matchScale() === '2', true);
+        const next = await api(route, 'POST', virtualTarget);
         if (!active()) return;
+        saveVirtualDisplayPref({ enabled: true, matchViewer: true, displayId: next.id, ...virtualTarget });
         location.assign('/display/' + encodeURIComponent(next.id));
         return;
       }
@@ -253,6 +260,25 @@ export function displayModeControls(content, id, onChange, initialHost, sessionI
             : target();
       display = await api(path, 'POST', { ...body, sessionID: sessionID() });
       bumpDisplayModeVersion();
+      if (display.isVirtual) {
+        if (action === 'match') {
+          saveVirtualDisplayPref({
+            enabled: readVirtualDisplayPref()?.enabled !== false,
+            matchViewer: true,
+            displayId: display.id,
+            ...(extractVirtualDisplaySpec(display, initialHost?.platform) || {}),
+          });
+        } else if (action === 'scale') {
+          saveVirtualDisplayPref({
+            enabled: readVirtualDisplayPref()?.enabled !== false,
+            matchViewer: false,
+            displayId: display.id,
+            width: display.width,
+            height: display.height,
+            hiDPI: nextScale === '2',
+          });
+        }
+      }
       if (active()) {
         if (action === 'scale') customScale = nextScale;
         if (action === 'restore') customScale = undefined;
@@ -336,7 +362,7 @@ export function windowsDisplayModes(content, display, onChange, sessionID) {
     if (modeActions) modeActions.hidden = match.hidden && restore.hidden;
     select.value = sizeKey(display.pixelWidth,display.pixelHeight);
   }
-  async function apply(body) {
+  async function apply(body, matchViewer = false) {
     if (!active() || busy) return;
     bumpDisplayModeVersion();
     busy = box.disabled = true;
@@ -348,6 +374,14 @@ export function windowsDisplayModes(content, display, onChange, sessionID) {
       if (display.isVirtual) {
         winModesCache.delete(prevId);
         winModesCache.delete(display.id);
+        saveVirtualDisplayPref({
+          enabled: readVirtualDisplayPref()?.enabled !== false,
+          matchViewer,
+          displayId: display.id,
+          width: display.pixelWidth || display.width,
+          height: display.pixelHeight || display.height,
+          hiDPI: false,
+        });
       }
       if (active()) {
         populateOptions(Array.isArray(display.modes) ? display.modes : availableModes);
@@ -374,13 +408,13 @@ export function windowsDisplayModes(content, display, onChange, sessionID) {
   match.onclick = () => {
     const [width,height] = target();
     if (!isValidTarget(width, height)) return;
-    apply({width,height});
+    apply({width,height}, true);
   };
-  restore.onclick = () => apply({restore:true});
+  restore.onclick = () => apply({restore:true}, false);
   select.onchange = () => {
     const option = select.selectedOptions[0];
     if (!option) return;
-    apply({width:Number(option.dataset.width),height:Number(option.dataset.height)});
+    apply({width:Number(option.dataset.width),height:Number(option.dataset.height)}, false);
   };
   const populateOptions = (modes) => {
     const list = Array.isArray(modes) ? modes.slice() : [];

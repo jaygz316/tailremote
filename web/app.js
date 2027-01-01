@@ -11,6 +11,15 @@ import { installPanels } from './panels.js';
 import { $, initOverlay } from './overlay.js';
 import { initSession } from './session.js';
 import { normalizeStreamPrefs, profileLabelKey, resolveStreamPayload } from './stream-profiles.js';
+import {
+  disableVirtualDisplayAutoConnect,
+  extractVirtualDisplaySpec,
+  readVirtualDisplayPref,
+  resolveVirtualDisplayCreateBody,
+  saveVirtualDisplayPref,
+  shouldAutoCreateVirtualDisplay,
+  shouldMatchViewerForVirtualDisplay,
+} from './virtual-display-prefs.js';
 
 function measureViewerHz() {
   return new Promise((resolve) => {
@@ -427,9 +436,30 @@ function startViewer() {
         location.pathname.split('/')[1] === 'display'
           ? decodeURIComponent(location.pathname.split('/')[2] || '')
           : null;
-      const id = routeID ?? readStorage('localStorage', 'tailremote.lastDisplay');
+      const lastDisplayId = readStorage('localStorage', 'tailremote.lastDisplay');
+      const savedVirtual = readVirtualDisplayPref();
+      const id = routeID ?? lastDisplayId;
       let next = host.displays.find((d) => d.id === id);
-      const fellBackFromRoute = Boolean(routeID && !next);
+      let autoCreatedVirtual = false;
+      if (!next && shouldAutoCreateVirtualDisplay({ host, routeID, lastDisplayId, savedPref: savedVirtual })) {
+        next = host.displays.find((d) => d.isVirtual) || null;
+        if (!next) {
+          const createBody = resolveVirtualDisplayCreateBody(savedVirtual, host.platform, viewerMatchTarget);
+          try {
+            const created = await api('/api/displays', 'POST', createBody);
+            if (!isSelectionCurrent(generation)) return;
+            if (created?.id) {
+              host = { ...host, displays: [...(host.displays || []).filter((d) => d.id !== created.id), created] };
+              next = created;
+              autoCreatedVirtual = true;
+            }
+          } catch (err) {
+            if (!isSelectionCurrent(generation)) return;
+            if ((host.displays || []).length > 0) transfer?.showToast?.(err.message, 4000);
+          }
+        }
+      }
+      const fellBackFromRoute = Boolean(routeID && (!next || next.id !== routeID));
       next ??= host.displays.find((d) => d.primary) || host.displays[0];
       if (!host.screenRecording && host.platform === 'macos')
         throw new Error(t('conn.needScreenPerm'));
@@ -440,7 +470,10 @@ function startViewer() {
       if (fellBackFromRoute) {
         history.replaceState(null, '', '/display/' + encodeURIComponent(next.id));
       }
-      await selectDisplay(next, false, generation);
+      const matchViewer = next.isVirtual
+        ? (autoCreatedVirtual ? false : shouldMatchViewerForVirtualDisplay(savedVirtual))
+        : true;
+      await selectDisplay(next, false, generation, matchViewer);
     } catch (error) {
       if (!isSelectionCurrent(generation)) return;
       if (error.status === 401 || error.authRequired) {
@@ -485,6 +518,20 @@ function startViewer() {
     prefs.fps = streamMode(prefs).fps;
     save();
     writeStorage('localStorage', 'tailremote.lastDisplay', display.id);
+    if (display.isVirtual) {
+      const existingVirtualPref = readVirtualDisplayPref();
+      if (push || !existingVirtualPref) {
+        const spec = extractVirtualDisplaySpec(display, host?.platform);
+        saveVirtualDisplayPref({
+          enabled: true,
+          displayId: display.id,
+          matchViewer: existingVirtualPref ? existingVirtualPref.matchViewer : matchViewer,
+          ...(spec || {}),
+        });
+      }
+    } else if (push) {
+      disableVirtualDisplayAutoConnect();
+    }
     const path = '/display/' + encodeURIComponent(display.id) + location.search;
     if (push) history.pushState(null, '', path);
     else if (location.pathname !== path) history.replaceState(null, '', path);
@@ -653,9 +700,16 @@ function startViewer() {
     const button = $('addVirtualButton');
     button.disabled = true;
     const generation = beginSelection();
+    const target = viewerMatchTarget(host?.platform, { virtual: true });
     try {
-      const created = await api('/api/displays', 'POST', viewerMatchTarget(host?.platform, { virtual: true }));
-      await selectDisplay(created, true, generation);
+      const created = await api('/api/displays', 'POST', target);
+      if (!isSelectionCurrent(generation)) return;
+      saveVirtualDisplayPref({ enabled: true, matchViewer: true, displayId: created.id, ...target });
+      if (host) {
+        host = { ...host, displays: [...(host.displays || []).filter((d) => d.id !== created.id), created] };
+        displaySwitcher?.refresh();
+      }
+      await selectDisplay(created, true, generation, false);
     } catch (error) {
       if (!isSelectionCurrent(generation)) return;
       if (error.code === 'vdd-not-installed') overlay.showConnection(error.message, true);

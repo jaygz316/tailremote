@@ -4,6 +4,12 @@ import { displayModeControls, getDisplayModeVersion, resolveOfferMaxSize, viewer
 import { localizeError, onLanguageChange, t } from './i18n.js';
 import { el, formatNetworkPath, renderStreamPanel, segmentedField } from './panel-stream.js';
 import { needsReconnectForChange } from './stream-profiles.js';
+import {
+  disableVirtualDisplayAutoConnect,
+  extractVirtualDisplaySpec,
+  readVirtualDisplayPref,
+  saveVirtualDisplayPref,
+} from './virtual-display-prefs.js';
 
 export { formatNetworkPath };
 
@@ -247,6 +253,7 @@ export function installPanels({
             try {
               await api('/api/displays/' + encodeURIComponent(d.id), 'DELETE');
               if (!isSelectionCurrent(removalGeneration)) return;
+              disableVirtualDisplayAutoConnect();
               closePanel();
               if (getDisplay()?.id === d.id) {
                 const refreshed = await api('/api/status');
@@ -297,10 +304,19 @@ export function installPanels({
                   if (isSelectionCurrent(creationGeneration)) showToast(t('panel.addingVirtualDriver'), 8000);
                 }, 1000)
               : null;
+          const target = viewerMatchTarget(hostData.platform, { virtual: true });
           try {
-            const created = await api('/api/displays', 'POST', viewerMatchTarget(hostData.platform, { virtual: true }));
+            const created = await api('/api/displays', 'POST', target);
             if (!isSelectionCurrent(creationGeneration)) return;
-            await selectDisplay(created, true, creationGeneration);
+            saveVirtualDisplayPref({ enabled: true, matchViewer: true, displayId: created.id, ...target });
+            const latestHost = getHost();
+            if (latestHost) {
+              setHost({
+                ...latestHost,
+                displays: [...(latestHost.displays || []).filter((d) => d.id !== created.id), created],
+              });
+            }
+            await selectDisplay(created, true, creationGeneration, false);
           } catch (error) {
             if (!isSelectionCurrent(creationGeneration)) return;
             if (showToast) showToast(error.message, 5000);
@@ -367,7 +383,7 @@ export function installPanels({
       if (activeMeta) activeMeta.textContent = formatDisplayMeta(updated);
       if (!modeHost?.querySelector('fieldset:disabled')) renderModeControls(getHost());
     };
-    if (!touchViewer || showModes) {
+    if (!touchViewer || showModes || Boolean(getDisplay()?.isVirtual)) {
       content.append(el('div', null, 'panelDivider'));
 
       const controlsBox = el('div', null, 'controlsSection');
@@ -406,9 +422,23 @@ export function installPanels({
             ['1080p', { width: 1920, height: 1080, hiDPI: false }],
             ['1440p', { width: 2560, height: 1440, hiDPI: false }],
           ];
+          const presetButtons = [];
+          const syncPresetPressed = (disp) => {
+            const spec = extractVirtualDisplaySpec(disp, hostSnapshot.platform);
+            for (const { btn, spec: pSpec } of presetButtons) {
+              const matched = Boolean(
+                spec &&
+                  spec.width === pSpec.width &&
+                  spec.height === pSpec.height &&
+                  spec.hiDPI === Boolean(pSpec.hiDPI),
+              );
+              btn.setAttribute('aria-pressed', String(matched));
+            }
+          };
           for (const [label, spec] of presets) {
             const btn = el('button', label);
             btn.type = 'button';
+            presetButtons.push({ btn, spec });
             btn.onclick = async () => {
               btn.disabled = true;
               try {
@@ -418,9 +448,27 @@ export function installPanels({
                   { ...spec, sessionID: getCurrent()?.id },
                 );
                 if (updated?.id) {
+                  const latestHost = getHost();
+                  if (latestHost?.displays) {
+                    setHost({
+                      ...latestHost,
+                      displays: latestHost.displays.map((d) => (d.id === updated.id ? updated : d)),
+                    });
+                  }
                   setDisplay(updated);
                   refreshBadges();
+                  syncOpenDisplayPanel?.(updated);
+                  syncPresetPressed(updated);
+                  saveVirtualDisplayPref({
+                    enabled: readVirtualDisplayPref()?.enabled !== false,
+                    matchViewer: false,
+                    displayId: updated.id,
+                    width: spec.width,
+                    height: spec.height,
+                    hiDPI: Boolean(spec.hiDPI),
+                  });
                   showToast?.(`Display set to ${label}`, 2200);
+                  if (updated.reconnectRequired) connect();
                 }
               } catch (err) {
                 showToast?.(err.message, 4000);
@@ -430,6 +478,7 @@ export function installPanels({
             };
             presetGroup.append(btn);
           }
+          syncPresetPressed(activeDisp);
           presetRow.append(el('span', 'Presets'), presetGroup);
           controlsBox.append(presetRow);
 
@@ -462,6 +511,33 @@ export function installPanels({
             controlsBox.append(pullRow);
           }
         }
+      }
+      const activeVirtual = getDisplay();
+      if (activeVirtual?.isVirtual) {
+        const autoConnectField = segmentedField(
+          controlsBox,
+          'Auto-connect',
+          [
+            ['on', 'On'],
+            ['off', 'Off'],
+          ],
+          readVirtualDisplayPref()?.enabled !== false ? 'on' : 'off',
+          (val) => {
+            if (val === 'on') {
+              const current = getDisplay() || activeVirtual;
+              saveVirtualDisplayPref({
+                enabled: true,
+                displayId: current.id,
+                ...(extractVirtualDisplaySpec(current, hostSnapshot.platform) || {}),
+              });
+              showToast?.('Virtual display saved for next connect', 2200);
+            } else {
+              disableVirtualDisplayAutoConnect();
+              showToast?.('Auto-connect virtual display off', 2200);
+            }
+          },
+        );
+        autoConnectField.row.title = 'Recreate this virtual display automatically next time this device connects';
       }
     }
     const generation = getSelectionGeneration();

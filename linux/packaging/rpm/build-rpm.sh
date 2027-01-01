@@ -110,7 +110,7 @@ mkdir -p "$STAGE_DIR" "$LICENSE_DIR" "$RPM_TOPDIR"/{BUILD,BUILDROOT,RPMS,SOURCES
 
 install -Dm755 "$BINARY" "${STAGE_DIR}/usr/bin/tailremote"
 if command -v strip >/dev/null 2>&1; then
-    strip --strip-all -R .comment -R .note.gnu.gold-version -R .note.ABI-tag \
+    strip --strip-all -R .comment \
         "${STAGE_DIR}/usr/bin/tailremote"
 fi
 

@@ -3,6 +3,7 @@
 #endif
 
 #include "tr_capture_pipewire.h"
+#include "capture/portal/tr_portal_kde_plasma.h"
 #include "tr_portal_internal.h"
 #include "tr_proc.h"
 #include "tr_settings.h"
@@ -428,6 +429,8 @@ int tr_portal_virtual_ensure(int width, int height, int fps, float scale,
         if (stale_n == 0) {
             stale_n = drain_slots_locked(stale_pws);
         }
+        char mapping_id[sizeof(ps->mapping_id)] = {0};
+        snprintf(mapping_id, sizeof(mapping_id), "%s", ps->mapping_id);
         g_portal_vdisp.session = ps;
         g_portal_vdisp.gen++;
         g_portal_vdisp.width = eff_w;
@@ -436,6 +439,7 @@ int tr_portal_virtual_ensure(int width, int height, int fps, float scale,
         g_portal_vdisp.scale = scale;
         pthread_mutex_unlock(&g_vdisp_mu);
         release_evicted(stale_ps, stale_pws, stale_n);
+        tr_kde_plasma_on_virtual_created(mapping_id);
 
         if (out_name && out_cap > 0) {
             snprintf(out_name, out_cap, "%s", TR_PORTAL_VIRTUAL_ID);
@@ -502,6 +506,10 @@ int tr_portal_virtual_remove(const char *id) {
     tr_capture_pw_t *old_pws[TR_PORTAL_VDISP_MAX_SLOTS];
     pthread_mutex_lock(&g_vdisp_mu);
     tr_portal_session_t *ps = g_portal_vdisp.session;
+    char mapping_id[sizeof(ps->mapping_id)] = {0};
+    if (ps) {
+        snprintf(mapping_id, sizeof(mapping_id), "%s", ps->mapping_id);
+    }
     g_portal_vdisp.session = NULL;
     g_portal_vdisp.gen++;
     size_t old_n = drain_slots_locked(old_pws);
@@ -515,6 +523,7 @@ int tr_portal_virtual_remove(const char *id) {
     if (!ps) {
         return -1;
     }
+    tr_kde_plasma_on_virtual_removing(mapping_id);
     tr_portal_session_close(ps);
     tr_portal_session_unref(ps);
     return 0;

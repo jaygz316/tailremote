@@ -23,8 +23,9 @@ Upstream TailRemote is a pure-C11 ultra-low-latency remote desktop host over Tai
 
 ## Fork Additions
 
-### KDE Plasma 6.8 Portal, DPMS Wake & Window Pull
+### KDE Plasma 6.8 Portal, DPMS Wake, Virtual Display Panel Persistence & Window Pull
 - `linux/src/capture/portal/tr_portal_kde.h` & `linux/src/capture/portal/tr_portal_kde.c` — Detects KDE Plasma (`XDG_CURRENT_DESKTOP`/`XDG_SESSION_DESKTOP`), checks `logind` `LockedHint` before portal starts, wakes DPMS via `org.freedesktop.ScreenSaver.SimulateUserActivity` + `kscreen-doctor --dpms on`, and exposes KWin `/Scripting` window pull/restore helpers.
+- `linux/src/capture/portal/tr_portal_kde_plasma.h` & `linux/src/capture/portal/tr_portal_kde_plasma.c` — Keeps virtual displays (`Virtual-virtual-xdp-kde-`) at the lowest KWin priority (last screen index) via `kscreen-doctor`, snapshots Plasma panel IDs assigned to the virtual screen to `~/.config/tailremote/kde_vdisp_panels.json` (overridable via `TAILREMOTE_KDE_VDISP_STATE_PATH`) before removal, and restores those panels' `screen`, `lastScreen`, and horizontal length bounds when the virtual display is recreated (fixing KDE Plasma 6.8's `lastScreen=0` bug). Hooked from `tr_portal_virtual.c` with unit tests in `linux/tests/test_kde_vdisp_plasma.c`.
 - `linux/src/capture/tr_portal_session.c` — Defers portal starts while locked on KDE, retries wake via `tr_portal_wake_kde`, and adds thread-safe exponential Start-timeout backoff (500ms..10s) incrementing `tr_telemetry_inc_portal_timeout()`.
 - `linux/src/capture/tr_capture_displays.c` — Calls `tr_portal_wake_kde_dpms()` on KDE.
 - `linux/src/host/tr_host_sessions.c` & `linux/src/host/tr_host_status.c` — Adds `POST /api/displays/{id}/pull-windows` (`mode`: `active`/`all`/`restore`) and reports `"windowPull"` in `/api/status`.

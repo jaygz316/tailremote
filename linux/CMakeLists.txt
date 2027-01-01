@@ -207,6 +207,7 @@ set(TR_LINUX_SOURCES
   src/capture/portal/tr_portal_clipboard_io.c
   src/capture/portal/tr_portal_gnome.c
   src/capture/portal/tr_portal_kde.c
+  src/capture/portal/tr_portal_kde_plasma.c
   src/capture/portal/tr_portal_stream_parse.c
   src/capture/portal/tr_portal_streams.c
   src/capture/tr_portal_virtual.c
@@ -581,6 +582,7 @@ if(BUILD_TESTING)
     src/capture/portal/tr_portal_clipboard_io.c
     src/capture/portal/tr_portal_gnome.c
     src/capture/portal/tr_portal_kde.c
+    src/capture/portal/tr_portal_kde_plasma.c
     src/capture/portal/tr_portal_stream_parse.c
     src/capture/portal/tr_portal_streams.c
     src/capture/tr_portal_virtual.c
@@ -877,6 +879,23 @@ if(BUILD_TESTING)
     $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>)
   target_link_libraries(test_telemetry PRIVATE dl pthread)
   add_test(NAME test_telemetry COMMAND test_telemetry)
+
+  add_executable(test_kde_vdisp_plasma
+    tests/test_kde_vdisp_plasma.c
+    src/capture/portal/tr_portal_kde_plasma.c
+    src/capture/portal/tr_portal_kde.c
+    src/tr_settings.c
+    src/tr_json.c
+    src/tr_proc.c
+    src/util/tr_proc_spawn.c
+  )
+  target_include_directories(test_kde_vdisp_plasma PRIVATE include src)
+  target_compile_definitions(test_kde_vdisp_plasma PRIVATE _GNU_SOURCE)
+  target_compile_options(test_kde_vdisp_plasma PRIVATE
+    -Wall -Wextra -Werror
+    $<$<C_COMPILER_ID:GNU>:-Wno-format-truncation>)
+  target_link_libraries(test_kde_vdisp_plasma PRIVATE pthread)
+  add_test(NAME test_kde_vdisp_plasma COMMAND test_kde_vdisp_plasma)
 
   add_executable(test_nvenc_hw
     tests/hardware/test_nvenc_hw.c

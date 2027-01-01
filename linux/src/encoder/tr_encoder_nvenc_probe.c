@@ -46,6 +46,9 @@ static bool nvenc_load_libs_ex(nvenc_libs_t *l, bool *out_permanent_unavailable)
     l->cuMemFree        = (PFN_cuMemFree_v2)dlsym(l->cuda_so, "cuMemFree_v2");
     l->cuMemcpy2DAsync  = (PFN_cuMemcpy2DAsync_v2)dlsym(l->cuda_so, "cuMemcpy2DAsync_v2");
     l->cuMemcpy2D       = (PFN_cuMemcpy2D_v2)dlsym(l->cuda_so, "cuMemcpy2D_v2");
+    l->cuStreamCreate   = (PFN_cuStreamCreate)dlsym(l->cuda_so, "cuStreamCreate");
+    l->cuStreamDestroy  = (PFN_cuStreamDestroy_v2)dlsym(l->cuda_so, "cuStreamDestroy_v2");
+    l->cuStreamSynchronize = (PFN_cuStreamSynchronize)dlsym(l->cuda_so, "cuStreamSynchronize");
     l->cuModuleLoadData    = (PFN_cuModuleLoadData)dlsym(l->cuda_so, "cuModuleLoadData");
     l->cuModuleUnload      = (PFN_cuModuleUnload)dlsym(l->cuda_so, "cuModuleUnload");
     l->cuModuleGetFunction = (PFN_cuModuleGetFunction)dlsym(l->cuda_so, "cuModuleGetFunction");

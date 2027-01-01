@@ -229,6 +229,7 @@ static int test_dmabuf_hevc_gbm(void) {
     frame.drm_format = TR_DRM_FORMAT_XRGB8888;
     frame.drm_modifier = mod;
     frame.is_dmabuf = true;
+    frame.dmabuf_id = 42u;
     frame.dmabuf_fd = dmabuf_fd;
     frame.dmabuf_num_planes = 1;
     frame.dmabuf_plane_fds[0] = dmabuf_fd;
@@ -236,16 +237,96 @@ static int test_dmabuf_hevc_gbm(void) {
     frame.dmabuf_plane_strides[0] = stride;
     frame.pts_us = 16667;
 
-    int rc = tr_nvenc_encode(enc, &frame, true);
+    /* Encode 3 frames with same dmabuf_id to exercise EGLImageKHR LRU cache hit path. */
+    int rc = 0;
+    for (int f = 0; f < 3 && rc == 0; f++) {
+        frame.pts_us = 16667 * (f + 1);
+        rc = tr_nvenc_encode(enc, &frame, f == 0);
+    }
     if (rc == 0) {
-        HW_CHECK(cap->count >= 1);
-        printf("[test_nvenc_hw] GBM DMA-BUF HEVC zero-copy encode PASS (pkts=%d, bytes=%zu)\n",
+        HW_CHECK(cap->count >= 3);
+        printf("[test_nvenc_hw] GBM DMA-BUF HEVC zero-copy encode + LRU cache PASS (pkts=%d, bytes=%zu)\n",
                cap->count, cap->first_len);
     } else {
         fprintf(stderr, "[test_nvenc_hw] GBM DMA-BUF HEVC zero-copy encode FAILED (rc=%d)\n", rc);
     }
 
-    tr_nvenc_destroy(enc);
+    /* Multi-session shared EGLDisplay test: open enc2, destroy enc, keep encoding on enc2. */
+    if (rc == 0) {
+        pkt_cap_t *cap2 = (pkt_cap_t *)calloc(1, sizeof(*cap2));
+        HW_CHECK(cap2 != NULL);
+        void *enc2 = tr_nvenc_create(&cfg, on_hw_pkt, cap2);
+        if (!enc2) {
+            tr_nvenc_destroy(enc);
+            free(cap2);
+            close(dmabuf_fd); bo_destroy(bo); destroy_dev(dev); close(drm_fd); dlclose(gbm_lib);
+            HW_CHECK(false);
+        }
+        tr_nvenc_destroy(enc);
+        enc = NULL;
+        frame.pts_us = 100000;
+        rc = tr_nvenc_encode(enc2, &frame, true);
+        int cnt2 = cap2->count;
+        tr_nvenc_destroy(enc2);
+        free(cap2);
+        if (rc != 0 || cnt2 < 1) {
+            free(cap); close(dmabuf_fd); bo_destroy(bo); destroy_dev(dev); close(drm_fd); dlclose(gbm_lib);
+            HW_CHECK(rc == 0 && cnt2 >= 1);
+        }
+        printf("[test_nvenc_hw] Multi-session shared EGLDisplay survival PASS (pkts=%d)\n", cnt2);
+    }
+
+    /* HDR10 10-bit zero-copy DMA-BUF subtest (ABGR2101010 -> GL_RGBA16 -> PTX ABGR10). */
+    if (rc == 0 && tr_nvenc_supports_dmabuf(TR_CODEC_HEVC, true)) {
+        struct gbm_bo *bo10 = bo_create(dev, w, h, TR_DRM_FORMAT_ABGR2101010, (1u << 2) | (1u << 4));
+        if (!bo10) bo10 = bo_create(dev, w, h, TR_DRM_FORMAT_ABGR2101010, (1u << 2));
+        if (bo10) {
+            int fd10 = bo_get_fd(bo10);
+            uint32_t stride10 = bo_get_stride(bo10);
+            uint64_t mod10 = bo_get_mod ? bo_get_mod(bo10) : 0ULL;
+            if (fd10 >= 0) {
+                pkt_cap_t *cap10 = (pkt_cap_t *)calloc(1, sizeof(*cap10));
+                tr_encoder_cfg_t cfg10 = cfg;
+                cfg10.hdr = true;
+                void *enc10 = cap10 ? tr_nvenc_create(&cfg10, on_hw_pkt, cap10) : NULL;
+                int cnt10 = 0;
+                size_t len10 = 0;
+                if (enc10) {
+                    tr_frame_t f10 = frame;
+                    f10.drm_format = TR_DRM_FORMAT_ABGR2101010;
+                    f10.drm_modifier = mod10;
+                    f10.stride = stride10;
+                    f10.dmabuf_id = 99u;
+                    f10.dmabuf_fd = fd10;
+                    f10.dmabuf_plane_fds[0] = fd10;
+                    f10.dmabuf_plane_strides[0] = stride10;
+                    f10.hdr = true;
+                    f10.pts_us = 16667;
+                    rc = tr_nvenc_encode(enc10, &f10, true);
+                    cnt10 = cap10->count;
+                    len10 = cap10->first_len;
+                    tr_nvenc_destroy(enc10);
+                } else {
+                    rc = -1;
+                }
+                free(cap10);
+                close(fd10);
+                if (rc == 0 && cnt10 >= 1) {
+                    printf("[test_nvenc_hw] GBM DMA-BUF HDR10 ABGR2101010 encode PASS (pkts=%d, bytes=%zu)\n",
+                           cnt10, len10);
+                } else {
+                    fprintf(stderr, "[test_nvenc_hw] GBM DMA-BUF HDR10 ABGR2101010 encode FAILED (rc=%d, pkts=%d)\n",
+                            rc, cnt10);
+                    rc = -1;
+                }
+            }
+            bo_destroy(bo10);
+        } else {
+            printf("[test_nvenc_hw] GBM ABGR2101010 BO unavailable; skipping HDR10 subtest\n");
+        }
+    }
+
+    if (enc) tr_nvenc_destroy(enc);
     free(cap);
     close(dmabuf_fd);
     bo_destroy(bo);

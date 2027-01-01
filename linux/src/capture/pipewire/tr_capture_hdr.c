@@ -52,7 +52,16 @@ uint32_t tr_pw_build_hdr_params(struct spa_pod_builder *b, const struct spa_pod 
             if ((hdr_fixed && dmabuf) || (!hdr_fixed && dmabuf && i < 2)) {
                 spa_pod_builder_prop(b, SPA_FORMAT_VIDEO_modifier,
                     SPA_POD_PROP_FLAG_MANDATORY | (hdr_fixed ? 0 : SPA_POD_PROP_FLAG_DONT_FIXATE));
-                spa_pod_builder_long(b, hdr_fixed ? (int64_t)mod : 0);
+                if (hdr_fixed) {
+                    spa_pod_builder_long(b, (int64_t)mod);
+                } else {
+                    struct spa_pod_frame mod_choice;
+                    spa_pod_builder_push_choice(b, &mod_choice, SPA_CHOICE_Enum, 0);
+                    spa_pod_builder_long(b, (int64_t)TR_DRM_FORMAT_MOD_LINEAR);
+                    spa_pod_builder_long(b, (int64_t)TR_DRM_FORMAT_MOD_LINEAR);
+                    spa_pod_builder_long(b, (int64_t)TR_DRM_FORMAT_MOD_INVALID);
+                    spa_pod_builder_pop(b, &mod_choice);
+                }
             }
             params[n++] = spa_pod_builder_pop(b, &obj);
         }

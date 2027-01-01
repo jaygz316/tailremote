@@ -62,6 +62,10 @@ static void on_capture_frame(const tr_frame_t *frame, void *userdata) {
         return;
     }
     if (frame->has_cursor_shape) tr_host_media_cursor_shape(s, frame->cursor_shape);
+    if (frame->cursor_only) {
+        pthread_mutex_unlock(&s->media_mu);
+        return;
+    }
     bool congested = false;
     bool bitrate_updated = false;
     if (atomic_exchange_explicit(&s->pending_bitrate_dirty, false, memory_order_acquire)) {
@@ -121,6 +125,7 @@ static void on_capture_frame(const tr_frame_t *frame, void *userdata) {
         s->frame_height = enc_h;
         s->enc_fps = cur_fps;
         s->last_content_us = 0;
+        s->consecutive_dmabuf_failures = 0;
         const char *bname = tr_encoder_backend_name(s->enc);
         snprintf(s->backend, sizeof(s->backend), "%s", bname ? bname : "sw_h264");
         atomic_store(&s->force_idr, true);
@@ -156,8 +161,12 @@ static void on_capture_frame(const tr_frame_t *frame, void *userdata) {
     }
     if (enc_rc != 0) {
         if (frame->is_dmabuf && s->cap) {
-            atomic_store(&s->capture_dmabuf, false);
-            tr_capture_disable_dmabuf(s->cap);
+            s->consecutive_dmabuf_failures++;
+            if (s->consecutive_dmabuf_failures >= 3u) {
+                atomic_store(&s->capture_dmabuf, false);
+                tr_capture_disable_dmabuf(s->cap);
+                s->consecutive_dmabuf_failures = 0;
+            }
         } else {
             if (s->hdr && s->cap) {
                 s->hdr_requested = false;
@@ -167,6 +176,7 @@ static void on_capture_frame(const tr_frame_t *frame, void *userdata) {
         }
     } else {
         s->last_error[0] = '\0';
+        s->consecutive_dmabuf_failures = 0;
         atomic_store(&s->capture_dmabuf, frame->is_dmabuf);
     }
     pthread_mutex_unlock(&s->media_mu);

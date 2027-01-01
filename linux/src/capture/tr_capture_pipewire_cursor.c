@@ -158,7 +158,14 @@ uint32_t tr_pw_build_buffer_meta_params(struct spa_pod_builder *b,
         b, SPA_TYPE_OBJECT_ParamMeta, SPA_PARAM_Meta,
         SPA_PARAM_META_type, SPA_POD_Id(SPA_META_Header),
         SPA_PARAM_META_size, SPA_POD_Int(sizeof(struct spa_meta_header)));
-    return 3u;
+    out[3] = spa_pod_builder_add_object(
+        b, SPA_TYPE_OBJECT_ParamMeta, SPA_PARAM_Meta,
+        SPA_PARAM_META_type, SPA_POD_Id(SPA_META_VideoDamage),
+        SPA_PARAM_META_size, SPA_POD_CHOICE_RANGE_Int(
+            (int32_t)(16u * sizeof(struct spa_meta_region)),
+            (int32_t)sizeof(struct spa_meta_region),
+            (int32_t)(16u * sizeof(struct spa_meta_region))));
+    return 4u;
 }
 
 void tr_pw_update_cursor_meta(tr_pw_cursor_state_t *cs,
@@ -229,16 +236,17 @@ uint64_t tr_pw_select_dmabuf_modifier(const uint64_t *mods, size_t count) {
     if (!mods || count == 0u) {
         return TR_DRM_FORMAT_MOD_INVALID;
     }
-    uint64_t first_valid = TR_DRM_FORMAT_MOD_INVALID;
+    bool saw_linear = false;
     for (size_t i = 0; i < count; i++) {
         if (mods[i] == TR_DRM_FORMAT_MOD_LINEAR) {
-            return TR_DRM_FORMAT_MOD_LINEAR;
+            saw_linear = true;
+            continue;
         }
-        if (mods[i] != TR_DRM_FORMAT_MOD_INVALID && first_valid == TR_DRM_FORMAT_MOD_INVALID) {
-            first_valid = mods[i];
+        if (mods[i] != TR_DRM_FORMAT_MOD_INVALID) {
+            return mods[i];
         }
     }
-    return first_valid;
+    return saw_linear ? TR_DRM_FORMAT_MOD_LINEAR : TR_DRM_FORMAT_MOD_INVALID;
 }
 
 bool tr_pw_calc_frame_layout(uint32_t drm_format,

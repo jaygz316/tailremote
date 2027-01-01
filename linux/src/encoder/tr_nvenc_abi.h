@@ -32,6 +32,9 @@ typedef uint64_t CUdeviceptr;
 
 #define CUDA_SUCCESS         0
 #define CUDA_ERROR_NO_DEVICE 100
+#define CU_CTX_SCHED_YIELD   0x02U
+#define CU_CTX_SCHED_BLOCKING_SYNC 0x04U
+#define CU_STREAM_NON_BLOCKING 0x01U
 #define CU_GRAPHICS_REGISTER_FLAGS_READ_ONLY 0x01U
 
 typedef enum {
@@ -75,6 +78,9 @@ typedef CUresult (*PFN_cuMemAllocPitch_v2)(CUdeviceptr *dptr, size_t *pPitch,
 typedef CUresult (*PFN_cuMemFree_v2)(CUdeviceptr dptr);
 typedef CUresult (*PFN_cuMemcpy2DAsync_v2)(const CUDA_MEMCPY2D *pCopy, CUstream hStream);
 typedef CUresult (*PFN_cuMemcpy2D_v2)(const CUDA_MEMCPY2D *pCopy);
+typedef CUresult (*PFN_cuStreamCreate)(CUstream *phStream, unsigned int Flags);
+typedef CUresult (*PFN_cuStreamDestroy_v2)(CUstream hStream);
+typedef CUresult (*PFN_cuStreamSynchronize)(CUstream hStream);
 typedef CUresult (*PFN_cuModuleLoadData)(CUmodule *module, const void *image);
 typedef CUresult (*PFN_cuModuleUnload)(CUmodule hmod);
 typedef CUresult (*PFN_cuModuleGetFunction)(CUfunction *hfunc, CUmodule hmod, const char *name);
@@ -191,6 +197,12 @@ static const NV_ENC_GUID NV_ENC_PRESET_P1_GUID = {
 };
 static const NV_ENC_GUID NV_ENC_PRESET_P2_GUID = {
     0xf581cfb8, 0x88d6, 0x4381, { 0x93, 0xf0, 0xdf, 0x13, 0xf9, 0xc2, 0x7d, 0xab }
+};
+static const NV_ENC_GUID NV_ENC_PRESET_P3_GUID = {
+    0x36850110, 0x3a07, 0x441f, { 0x94, 0xd5, 0x36, 0x70, 0x63, 0x1f, 0x91, 0xf6 }
+};
+static const NV_ENC_GUID NV_ENC_PRESET_P4_GUID = {
+    0x90a7b826, 0xdf06, 0x4862, { 0xb9, 0xd2, 0xcd, 0x6d, 0x73, 0xa0, 0x86, 0x81 }
 };
 
 typedef enum _NV_ENC_BUFFER_FORMAT {
@@ -718,6 +730,7 @@ typedef NVENCSTATUS (*PNVENCDESTROYENCODER)(void *encoder);
 typedef NVENCSTATUS (*PNVENCREGISTERRESOURCE)(void *encoder, NV_ENC_REGISTER_RESOURCE *registerResParams);
 typedef NVENCSTATUS (*PNVENCUNREGISTERRESOURCE)(void *encoder, NV_ENC_REGISTERED_PTR registeredRes);
 typedef NVENCSTATUS (*PNVENCRECONFIGUREENCODER)(void *encoder, NV_ENC_RECONFIGURE_PARAMS *reInitEncodeParams);
+typedef NVENCSTATUS (*PNVENCSETIOCUDASTREAMS)(void *encoder, void *inputStream, void *outputStream);
 typedef const char *(*PNVENCGETLASTERROR)(void *encoder);
 
 typedef struct _NV_ENCODE_API_FUNCTION_LIST {
@@ -761,7 +774,7 @@ typedef struct _NV_ENCODE_API_FUNCTION_LIST {
     void                         *nvEncDestroyMVBuffer;
     void                         *nvEncRunMotionEstimationOnly;
     PNVENCGETLASTERROR            nvEncGetLastErrorString;
-    void                         *nvEncSetIOCudaStreams;
+    PNVENCSETIOCUDASTREAMS        nvEncSetIOCudaStreams;
     PNVENCGETENCODEPRESETCONFIGEX nvEncGetEncodePresetConfigEx;
     void                         *nvEncGetSequenceParamEx;
     void                         *reserved2[277];

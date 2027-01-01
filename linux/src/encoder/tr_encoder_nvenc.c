@@ -8,10 +8,32 @@ static double mono_ms(void) {
     return (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec / 1e6;
 }
 
-static int register_cuda_input(tr_nvenc_ctx_t *enc, NV_ENC_BUFFER_FORMAT fmt) {
+static int ensure_cuda_input(tr_nvenc_ctx_t *enc, NV_ENC_BUFFER_FORMAT fmt) {
+    bool is_p010 = (fmt == NV_ENC_BUFFER_FORMAT_YUV420_10BIT);
+    size_t want_row_bytes = (size_t)enc->width * (is_p010 ? 2U : 4U);
+    size_t want_rows = is_p010 ? ((size_t)enc->height * 3U) / 2U : (size_t)enc->height;
+
+    if (enc->reg_res && enc->buf_fmt == fmt && enc->cu_buf) {
+        return 0;
+    }
+
     if (enc->reg_res) {
         enc->libs.fn.nvEncUnregisterResource(enc->nv_enc, enc->reg_res);
         enc->reg_res = NULL;
+    }
+
+    bool prev_is_p010 = (enc->buf_fmt == NV_ENC_BUFFER_FORMAT_YUV420_10BIT);
+    if (!enc->cu_buf || prev_is_p010 != is_p010) {
+        if (enc->cu_buf) {
+            enc->libs.cuMemFree(enc->cu_buf);
+            enc->cu_buf = 0;
+            enc->cu_pitch = 0;
+        }
+        if (enc->libs.cuMemAllocPitch(&enc->cu_buf, &enc->cu_pitch,
+                                      want_row_bytes, want_rows, 16U) != CUDA_SUCCESS) {
+            fprintf(stderr, "[nvenc] cuMemAllocPitch failed\n");
+            return -1;
+        }
     }
 
     NV_ENC_REGISTER_RESOURCE reg;
@@ -36,12 +58,52 @@ static int register_cuda_input(tr_nvenc_ctx_t *enc, NV_ENC_BUFFER_FORMAT fmt) {
 }
 
 static void set_rate(NV_ENC_RC_PARAMS *rc, uint32_t bitrate_bps) {
-    uint32_t vbv = bitrate_bps / 4U;
+    uint32_t vbv = bitrate_bps / 8U;
     if (vbv < 65536U) {
         vbv = 65536U;
     }
     rc->averageBitRate = rc->maxBitRate = bitrate_bps;
     rc->vbvBufferSize = rc->vbvInitialDelay = vbv;
+}
+
+static int select_nvenc_presets(uint32_t width, uint32_t height, uint32_t fps,
+                                NV_ENC_GUID out_guids[4]) {
+    const char *env = getenv("TAILREMOTE_NVENC_PRESET");
+    if (env && env[0]) {
+        if (strcasecmp(env, "p1") == 0) {
+            out_guids[0] = NV_ENC_PRESET_P1_GUID;
+            return 1;
+        }
+        if (strcasecmp(env, "p2") == 0) {
+            out_guids[0] = NV_ENC_PRESET_P2_GUID;
+            out_guids[1] = NV_ENC_PRESET_P1_GUID;
+            return 2;
+        }
+        if (strcasecmp(env, "p3") == 0) {
+            out_guids[0] = NV_ENC_PRESET_P3_GUID;
+            out_guids[1] = NV_ENC_PRESET_P2_GUID;
+            out_guids[2] = NV_ENC_PRESET_P1_GUID;
+            return 3;
+        }
+        if (strcasecmp(env, "p4") == 0) {
+            out_guids[0] = NV_ENC_PRESET_P4_GUID;
+            out_guids[1] = NV_ENC_PRESET_P3_GUID;
+            out_guids[2] = NV_ENC_PRESET_P2_GUID;
+            out_guids[3] = NV_ENC_PRESET_P1_GUID;
+            return 4;
+        }
+    }
+    if ((uint64_t)width * (uint64_t)height <= 2560ULL * 1440ULL && fps <= 60U) {
+        out_guids[0] = NV_ENC_PRESET_P4_GUID;
+        out_guids[1] = NV_ENC_PRESET_P3_GUID;
+        out_guids[2] = NV_ENC_PRESET_P2_GUID;
+        out_guids[3] = NV_ENC_PRESET_P1_GUID;
+        return 4;
+    }
+    out_guids[0] = NV_ENC_PRESET_P3_GUID;
+    out_guids[1] = NV_ENC_PRESET_P2_GUID;
+    out_guids[2] = NV_ENC_PRESET_P1_GUID;
+    return 3;
 }
 
 void tr_nvenc_destroy(void *ctx_ptr) {
@@ -75,6 +137,11 @@ void tr_nvenc_destroy(void *ctx_ptr) {
     if (enc->cu_buf) {
         enc->libs.cuMemFree(enc->cu_buf);
         enc->cu_buf = 0;
+    }
+
+    if (enc->cu_stream && enc->libs.cuStreamDestroy) {
+        (void)enc->libs.cuStreamDestroy(enc->cu_stream);
+        enc->cu_stream = NULL;
     }
 
     if (enc->cu_ctx) {
@@ -143,10 +210,18 @@ void *tr_nvenc_create(const tr_encoder_cfg_t *cfg, tr_packet_cb on_pkt, void *us
         return NULL;
     }
 
-    if (enc->libs.cuCtxCreate(&enc->cu_ctx, 0, dev) != CUDA_SUCCESS) {
-        fprintf(stderr, "[nvenc] cuCtxCreate failed\n");
-        tr_nvenc_destroy(enc);
-        return NULL;
+    if (enc->libs.cuCtxCreate(&enc->cu_ctx, CU_CTX_SCHED_BLOCKING_SYNC, dev) != CUDA_SUCCESS) {
+        if (enc->libs.cuCtxCreate(&enc->cu_ctx, 0, dev) != CUDA_SUCCESS) {
+            fprintf(stderr, "[nvenc] cuCtxCreate failed\n");
+            tr_nvenc_destroy(enc);
+            return NULL;
+        }
+    }
+
+    if (enc->libs.cuStreamCreate) {
+        if (enc->libs.cuStreamCreate(&enc->cu_stream, CU_STREAM_NON_BLOCKING) != CUDA_SUCCESS) {
+            enc->cu_stream = NULL;
+        }
     }
 
     /* Open NVENC session */
@@ -176,29 +251,26 @@ void *tr_nvenc_create(const tr_encoder_cfg_t *cfg, tr_packet_cb on_pkt, void *us
         return NULL;
     }
 
-    /* Fetch ultra-low-latency preset config (P1, fallback P2) */
-    NV_ENC_GUID preset_guid = NV_ENC_PRESET_P1_GUID;
+    /* Fetch ultra-low-latency preset config (default P4 <=1440p60 / P3 otherwise, fallback to P1) */
+    NV_ENC_GUID preset_candidates[4];
+    int n_presets = select_nvenc_presets(enc->width, enc->height, enc->fps, preset_candidates);
+    NV_ENC_GUID preset_guid = preset_candidates[0];
     NV_ENC_PRESET_CONFIG preset_cfg;
-    memset(&preset_cfg, 0, sizeof(preset_cfg));
-    preset_cfg.version           = NV_ENC_PRESET_CONFIG_VER;
-    preset_cfg.presetCfg.version = NV_ENC_CONFIG_VER;
-
-    st = enc->libs.fn.nvEncGetEncodePresetConfigEx(
-        enc->nv_enc, codec_guid, preset_guid,
-        NV_ENC_TUNING_INFO_ULTRA_LOW_LATENCY, &preset_cfg);
-    if (st != NV_ENC_SUCCESS) {
-        preset_guid = NV_ENC_PRESET_P2_GUID;
+    st = NV_ENC_ERR_GENERIC;
+    for (int pi = 0; pi < n_presets; ++pi) {
+        preset_guid = preset_candidates[pi];
         memset(&preset_cfg, 0, sizeof(preset_cfg));
         preset_cfg.version           = NV_ENC_PRESET_CONFIG_VER;
         preset_cfg.presetCfg.version = NV_ENC_CONFIG_VER;
         st = enc->libs.fn.nvEncGetEncodePresetConfigEx(
             enc->nv_enc, codec_guid, preset_guid,
             NV_ENC_TUNING_INFO_ULTRA_LOW_LATENCY, &preset_cfg);
-        if (st != NV_ENC_SUCCESS) {
-            fprintf(stderr, "[nvenc] nvEncGetEncodePresetConfigEx failed: %d\n", (int)st);
-            tr_nvenc_destroy(enc);
-            return NULL;
-        }
+        if (st == NV_ENC_SUCCESS) break;
+    }
+    if (st != NV_ENC_SUCCESS) {
+        fprintf(stderr, "[nvenc] nvEncGetEncodePresetConfigEx failed: %d\n", (int)st);
+        tr_nvenc_destroy(enc);
+        return NULL;
     }
 
     enc->enc_cfg                  = preset_cfg.presetCfg;
@@ -207,14 +279,16 @@ void *tr_nvenc_create(const tr_encoder_cfg_t *cfg, tr_packet_cb on_pkt, void *us
     enc->enc_cfg.frameIntervalP   = 1; /* 0 B-frames (IPP) */
     enc->enc_cfg.frameFieldMode   = NV_ENC_PARAMS_FRAME_FIELD_MODE_FRAME;
 
-    /* Rate control: CBR ultra-low-latency */
+    /* Rate control: CBR ultra-low-latency with Spatial AQ and quarter-res two-pass */
     enc->enc_cfg.rcParams.version               = NV_ENC_RC_PARAMS_VER;
     enc->enc_cfg.rcParams.rateControlMode       = NV_ENC_PARAMS_RC_CBR;
     set_rate(&enc->enc_cfg.rcParams, enc->bitrate_bps);
     enc->enc_cfg.rcParams.zeroReorderDelay      = 1;
     enc->enc_cfg.rcParams.enableLookahead       = 0;
-    enc->enc_cfg.rcParams.multiPass             = NV_ENC_MULTI_PASS_DISABLED;
-    enc->enc_cfg.rcParams.lowDelayKeyFrameScale = 1;
+    enc->enc_cfg.rcParams.multiPass             = NV_ENC_TWO_PASS_QUARTER_RESOLUTION;
+    enc->enc_cfg.rcParams.enableAQ              = 1;
+    enc->enc_cfg.rcParams.aqStrength            = 8;
+    enc->enc_cfg.rcParams.lowDelayKeyFrameScale = 2;
 
     if (cfg->codec == TR_CODEC_AV1) {
         enc->enc_cfg.profileGUID = NV_ENC_AV1_PROFILE_MAIN_GUID;
@@ -250,6 +324,7 @@ void *tr_nvenc_create(const tr_encoder_cfg_t *cfg, tr_packet_cb on_pkt, void *us
         hevc->hevcVUIParameters.colourPrimaries              = cfg->hdr ? 9 : 1;
         hevc->hevcVUIParameters.transferCharacteristics      = cfg->hdr ? 16 : 13;
         hevc->hevcVUIParameters.colourMatrix                 = cfg->hdr ? 9 : 1;
+        hevc->hevcVUIParameters.bitstreamRestrictionFlag     = 1;
     } else {
         if (cfg->h264_profile_idc == 66) {
             enc->enc_cfg.profileGUID = NV_ENC_H264_PROFILE_BASELINE_GUID;
@@ -279,6 +354,7 @@ void *tr_nvenc_create(const tr_encoder_cfg_t *cfg, tr_packet_cb on_pkt, void *us
         h264->h264VUIParameters.colourPrimaries              = 1; /* BT.709 */
         h264->h264VUIParameters.transferCharacteristics      = 13; /* sRGB */
         h264->h264VUIParameters.colourMatrix                 = 1; /* BT.709 */
+        h264->h264VUIParameters.bitstreamRestrictionFlag     = 1;
     }
 
     memset(&enc->init_params, 0, sizeof(enc->init_params));
@@ -299,6 +375,13 @@ void *tr_nvenc_create(const tr_encoder_cfg_t *cfg, tr_packet_cb on_pkt, void *us
     enc->init_params.tuningInfo        = NV_ENC_TUNING_INFO_ULTRA_LOW_LATENCY;
 
     st = enc->libs.fn.nvEncInitializeEncoder(enc->nv_enc, &enc->init_params);
+    if (st != NV_ENC_SUCCESS &&
+        (enc->enc_cfg.rcParams.enableAQ || enc->enc_cfg.rcParams.multiPass != NV_ENC_MULTI_PASS_DISABLED)) {
+        enc->enc_cfg.rcParams.enableAQ = 0;
+        enc->enc_cfg.rcParams.aqStrength = 0;
+        enc->enc_cfg.rcParams.multiPass = NV_ENC_MULTI_PASS_DISABLED;
+        st = enc->libs.fn.nvEncInitializeEncoder(enc->nv_enc, &enc->init_params);
+    }
     if (st != NV_ENC_SUCCESS) {
         const char *err = enc->libs.fn.nvEncGetLastErrorString
             ? enc->libs.fn.nvEncGetLastErrorString(enc->nv_enc)
@@ -308,15 +391,22 @@ void *tr_nvenc_create(const tr_encoder_cfg_t *cfg, tr_packet_cb on_pkt, void *us
         return NULL;
     }
 
-    /* Allocate pitched CUDA device buffer for native ARGB/ABGR hardware CSC */
-    if (enc->libs.cuMemAllocPitch(&enc->cu_buf, &enc->cu_pitch,
-                                  (size_t)enc->width * (cfg->hdr ? 2U : 4U), (size_t)enc->height * (cfg->hdr ? 3U : 2U) / 2U, 16U) != CUDA_SUCCESS) {
-        fprintf(stderr, "[nvenc] cuMemAllocPitch failed\n");
-        tr_nvenc_destroy(enc);
-        return NULL;
+    if (enc->cu_stream && enc->libs.fn.nvEncSetIOCudaStreams) {
+        NVENCSTATUS sst = enc->libs.fn.nvEncSetIOCudaStreams(
+            enc->nv_enc, &enc->cu_stream, &enc->cu_stream);
+        if (sst != NV_ENC_SUCCESS) {
+            fprintf(stderr, "[nvenc] nvEncSetIOCudaStreams failed: %d\n", (int)sst);
+        }
     }
 
-    if (register_cuda_input(enc, cfg->hdr ? NV_ENC_BUFFER_FORMAT_YUV420_10BIT : NV_ENC_BUFFER_FORMAT_ARGB) != 0) {
+    /* Create EGL/GL DMA-BUF helper before allocating/registering input so frame 0 uses exact format. */
+    enc->dmabuf = tr_nvenc_dmabuf_create(&enc->libs, enc->width, enc->height, cfg->hdr);
+
+    NV_ENC_BUFFER_FORMAT init_fmt = cfg->hdr
+        ? (enc->dmabuf ? NV_ENC_BUFFER_FORMAT_ABGR10 : NV_ENC_BUFFER_FORMAT_YUV420_10BIT)
+        : (enc->dmabuf ? NV_ENC_BUFFER_FORMAT_ABGR : NV_ENC_BUFFER_FORMAT_ARGB);
+
+    if (ensure_cuda_input(enc, init_fmt) != 0) {
         tr_nvenc_destroy(enc);
         return NULL;
     }
@@ -336,8 +426,6 @@ void *tr_nvenc_create(const tr_encoder_cfg_t *cfg, tr_packet_cb on_pkt, void *us
         enc->scale_buf_size = (size_t)enc->width * enc->height * 3U;
         enc->scale_buf = malloc(enc->scale_buf_size);
         if (!enc->scale_buf) { tr_nvenc_destroy(enc); return NULL; }
-    } else {
-        enc->dmabuf = tr_nvenc_dmabuf_create(&enc->libs, enc->width, enc->height);
     }
     /* Pop CUDA context from creating thread */
     CUcontext popped = NULL;
@@ -410,7 +498,7 @@ int tr_nvenc_encode(void *ctx_ptr, const tr_frame_t *frame, bool force_idr) {
         return -1;
     }
     if (frame->is_dmabuf) {
-        if (!enc->dmabuf || enc->hdr) return -1;
+        if (!enc->dmabuf) return -1;
     } else if (!frame->shm_data) {
         return -1;
     }
@@ -425,8 +513,15 @@ int tr_nvenc_encode(void *ctx_ptr, const tr_frame_t *frame, bool force_idr) {
     NV_ENC_INPUT_PTR mapped_input = NULL;
     bool bs_locked = false;
 
+    bool hdr_abgr10_shm = enc->hdr && !frame->is_dmabuf && frame->hdr &&
+        (frame->drm_format == TR_DRM_FORMAT_ABGR2101010 ||
+         frame->drm_format == TR_DRM_FORMAT_XBGR2101010) &&
+        frame->width == enc->width && frame->height == enc->height && !frame->y_invert;
+
     NV_ENC_BUFFER_FORMAT want_fmt = enc->hdr
-        ? NV_ENC_BUFFER_FORMAT_YUV420_10BIT
+        ? ((frame->is_dmabuf || hdr_abgr10_shm)
+               ? NV_ENC_BUFFER_FORMAT_ABGR10
+               : NV_ENC_BUFFER_FORMAT_YUV420_10BIT)
         : (frame->is_dmabuf
                ? NV_ENC_BUFFER_FORMAT_ABGR /* GL_RGBA8 blit outputs [R,G,B,A] */
                : ((frame->drm_format == TR_DRM_FORMAT_ABGR8888 ||
@@ -434,10 +529,8 @@ int tr_nvenc_encode(void *ctx_ptr, const tr_frame_t *frame, bool force_idr) {
                       ? NV_ENC_BUFFER_FORMAT_ABGR
                       : NV_ENC_BUFFER_FORMAT_ARGB));
 
-    if (want_fmt != enc->buf_fmt) {
-        if (register_cuda_input(enc, want_fmt) != 0) {
-            goto done;
-        }
+    if (ensure_cuda_input(enc, want_fmt) != 0) {
+        goto done;
     }
 
     double t0 = mono_ms();
@@ -455,6 +548,9 @@ int tr_nvenc_encode(void *ctx_ptr, const tr_frame_t *frame, bool force_idr) {
             goto done;
         }
         gpu_scaled = true;
+    } else if (hdr_abgr10_shm) {
+        upload_ptr = frame->shm_data;
+        upload_pitch = frame->stride ? (size_t)frame->stride : (size_t)frame->width * 4U;
     } else if (enc->hdr) {
         if (!frame->hdr || !tr_hdr10_to_p010(frame, enc->width, enc->height,
             enc->scale_buf, enc->width * 2U,
@@ -492,11 +588,12 @@ int tr_nvenc_encode(void *ctx_ptr, const tr_frame_t *frame, bool force_idr) {
         cp.dstMemoryType = CU_MEMORYTYPE_DEVICE;
         cp.dstDevice     = enc->cu_buf;
         cp.dstPitch      = enc->cu_pitch;
-        cp.WidthInBytes  = (size_t)enc->width * (enc->hdr ? 2U : 4U);
-        cp.Height        = (size_t)enc->height * (enc->hdr ? 3U : 2U) / 2U;
+        bool is_p010 = (enc->buf_fmt == NV_ENC_BUFFER_FORMAT_YUV420_10BIT);
+        cp.WidthInBytes  = (size_t)enc->width * (is_p010 ? 2U : 4U);
+        cp.Height        = is_p010 ? ((size_t)enc->height * 3U) / 2U : (size_t)enc->height;
 
         CUresult cu_rc = enc->libs.cuMemcpy2DAsync
-            ? enc->libs.cuMemcpy2DAsync(&cp, NULL)
+            ? enc->libs.cuMemcpy2DAsync(&cp, enc->cu_stream)
             : enc->libs.cuMemcpy2D(&cp);
         if (cu_rc != CUDA_SUCCESS) {
             fprintf(stderr, "[nvenc] cuMemcpy2D failed: %d\n", (int)cu_rc);

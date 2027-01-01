@@ -76,8 +76,14 @@ bool tr_capture_resolve_render_node_from_dev(dev_t dev, int *out_render_idx) {
     return false;
 }
 
+#include "encoder/tr_nvenc_dmabuf.h"
+
 static bool try_open_gbm_render_node(tr_capture_t *cap, int render_idx) {
-    if (render_idx < 128 || drm_render_node_is_nvidia(render_idx)) {
+    if (render_idx < 128) {
+        return false;
+    }
+    if (drm_render_node_is_nvidia(render_idx) &&
+        !tr_nvenc_supports_dmabuf(TR_CODEC_H264, false)) {
         return false;
     }
     char dev_path[64];

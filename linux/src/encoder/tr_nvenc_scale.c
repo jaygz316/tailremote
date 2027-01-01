@@ -216,7 +216,7 @@ int tr_nvenc_scale_gpu_device(tr_nvenc_ctx_t *enc, uint32_t src_w, uint32_t src_
     CUresult rc = enc->libs.cuLaunchKernel(enc->scale_fn,
                                            grid_x, grid_y, 1U,
                                            16U, 16U, 1U,
-                                           0U, NULL, params, NULL);
+                                           0U, enc->cu_stream, params, NULL);
     if (rc != CUDA_SUCCESS) {
         fprintf(stderr, "[nvenc] cuLaunchKernel(scale) failed: %d\n", (int)rc);
         enc->scale_ptx_failed = true;
@@ -257,7 +257,7 @@ int tr_nvenc_scale_gpu(tr_nvenc_ctx_t *enc, const tr_frame_t *frame, size_t src_
     cp.Height        = frame->height;
 
     CUresult rc = enc->libs.cuMemcpy2DAsync
-        ? enc->libs.cuMemcpy2DAsync(&cp, NULL)
+        ? enc->libs.cuMemcpy2DAsync(&cp, enc->cu_stream)
         : enc->libs.cuMemcpy2D(&cp);
     if (rc != CUDA_SUCCESS) {
         return -1;

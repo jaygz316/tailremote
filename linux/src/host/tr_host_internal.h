@@ -109,6 +109,7 @@ typedef struct tr_session {
     uint32_t target_bitrate_bps;
     char backend[64];
     char last_error[128];
+    uint32_t consecutive_dmabuf_failures;
     bool codec_renegotiate_sent;
     tr_stylus_uinput_t stylus;
 } tr_session_t;

@@ -29,6 +29,9 @@ typedef struct {
     PFN_cuMemFree_v2       cuMemFree;
     PFN_cuMemcpy2DAsync_v2 cuMemcpy2DAsync;
     PFN_cuMemcpy2D_v2      cuMemcpy2D;
+    PFN_cuStreamCreate     cuStreamCreate;
+    PFN_cuStreamDestroy_v2 cuStreamDestroy;
+    PFN_cuStreamSynchronize cuStreamSynchronize;
     PFN_cuModuleLoadData    cuModuleLoadData;
     PFN_cuModuleUnload      cuModuleUnload;
     PFN_cuModuleGetFunction cuModuleGetFunction;
@@ -48,6 +51,7 @@ typedef struct tr_nvenc_ctx {
     pthread_mutex_t lock;
     nvenc_libs_t    libs;
     CUcontext       cu_ctx;
+    CUstream        cu_stream;
     void           *nv_enc;
 
     tr_codec_t      codec;

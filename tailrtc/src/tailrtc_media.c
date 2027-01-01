@@ -112,18 +112,24 @@ void tailrtc_update_playout_delay(tailrtc_t *rtc, double rtt_ms)
     if (!rtc) return;
     uint64_t now_us = tailrtc_now_us();
     double eff_rtt = (rtt_ms > 0.0) ? rtt_ms : rtc->io_rtt_ms;
+    int audio_active = atomic_load_explicit(&rtc->audio_enabled, memory_order_acquire) &&
+        rtc->last_audio_send_us > 0 && now_us - rtc->last_audio_send_us <= 2000000ULL;
+    if (!audio_active && rtc->last_audio_send_us > 0) {
+        rtc->last_audio_send_us = 0;
+        rtc->playout_elevated = 0;
+        tailrtc_rtp_sender_set_playout_delay_bounds(&rtc->rtp_sender, 0u, 0u);
+    }
     if (atomic_load_explicit(&rtc->low_latency_mode, memory_order_acquire) != 0) {
         rtc->playout_elevated = 0;
         if ((eff_rtt <= 0.0 || eff_rtt < 15.0) && !is_path_impaired(rtc, now_us)) {
-            tailrtc_rtp_sender_set_playout_delay_bounds(&rtc->rtp_sender, 0u, 0u);
+            tailrtc_rtp_sender_set_playout_delay_bounds(&rtc->rtp_sender, 0u, 1u);
         } else {
-            unsigned max_10ms = is_path_impaired(rtc, now_us) ? 4u : ((eff_rtt < 40.0) ? 1u : 2u);
+            unsigned max_10ms = is_path_impaired(rtc, now_us) ? 4u : ((eff_rtt < 40.0) ? 2u : 3u);
             tailrtc_rtp_sender_set_playout_delay_bounds(&rtc->rtp_sender, 0u, max_10ms);
         }
         return;
     }
-    if (atomic_load_explicit(&rtc->audio_enabled, memory_order_acquire) &&
-        rtc->last_audio_send_us > 0 && now_us - rtc->last_audio_send_us <= 2000000ULL) {
+    if (audio_active) {
         if (rtc->bwe.qdelay_ms >= 20.0 || is_path_impaired_within(rtc, now_us, 10000000ULL)) {
             rtc->playout_elevated = 1;
             tailrtc_rtp_sender_set_playout_delay_bounds(&rtc->rtp_sender, 0u, 35u);
@@ -136,11 +142,6 @@ void tailrtc_update_playout_delay(tailrtc_t *rtc, double rtt_ms)
         tailrtc_rtp_sender_set_playout_delay_bounds(
             &rtc->rtp_sender, 0u, max_10ms > 35u ? 35u : max_10ms);
         return;
-    }
-    if (rtc->last_audio_send_us > 0) {
-        rtc->last_audio_send_us = 0;
-        rtc->playout_elevated = 0;
-        tailrtc_rtp_sender_set_playout_delay_bounds(&rtc->rtp_sender, 0u, 0u);
     }
     if (!(eff_rtt > 0.0)) return;
     if (!is_path_impaired(rtc, now_us)) {
@@ -621,7 +622,9 @@ int tailrtc_drain_tx_slab(tailrtc_t *rtc)
                     break;
                 }
             }
-            if (limited || !clean_lan || rtc->last_audio_send_us || !rtc->tx_mid_frame) {
+            bool allow_ll_audio_mid = atomic_load_explicit(&rtc->low_latency_mode, memory_order_relaxed) != 0 &&
+                                      clean_lan && !limited && rtc->tx_mid_frame;
+            if (limited || !clean_lan || (rtc->last_audio_send_us && !allow_ll_audio_mid) || !rtc->tx_mid_frame) {
                 double deficit_bytes = -rtc->pacer_tokens_bytes;
                 double bytes_per_us = (pacing_bps / 8.0) / 1e6;
                 uint64_t wait_us = (bytes_per_us > 0.0)
@@ -660,7 +663,9 @@ int tailrtc_drain_tx_slab(tailrtc_t *rtc)
                         (cslot->len < 12u || rtp_header_ts(cslot->data) != sim_mid_ts)) {
                         sim_mid_frame = 0;
                     }
-                    if (limited || !clean_lan || rtc->last_audio_send_us || !sim_mid_frame) {
+                    bool allow_ll_audio_mid = atomic_load_explicit(&rtc->low_latency_mode, memory_order_relaxed) != 0 &&
+                                              clean_lan && !limited && sim_mid_frame;
+                    if (limited || !clean_lan || (rtc->last_audio_send_us && !allow_ll_audio_mid) || !sim_mid_frame) {
                         break;
                     }
                 }
@@ -716,7 +721,9 @@ int tailrtc_drain_tx_slab(tailrtc_t *rtc)
                 rtc->protected_batch_count = off + 1u;
             }
 
-            if (rtc->last_audio_send_us && sent_bytes + batch_bytes + cslot->len > AUDIO_VIDEO_BURST_LIMIT) {
+            uint64_t audio_burst_limit = (uint64_t)max_burst_bytes;
+            if (audio_burst_limit < 16384ULL) audio_burst_limit = 16384ULL;
+            if (rtc->last_audio_send_us && sent_bytes + batch_bytes + cslot->len > audio_burst_limit) {
                 if (off == 0) {
                     rtc->pacer_next_wait_us = 50ULL;
                     backpressure = 3;
@@ -867,7 +874,9 @@ int tailrtc_drain_tx_slab(tailrtc_t *rtc)
                     break;
                 }
             }
-            if (limited || !clean_lan || rtc->last_audio_send_us || !rtc->tx_mid_frame) {
+            bool allow_ll_audio_mid = atomic_load_explicit(&rtc->low_latency_mode, memory_order_relaxed) != 0 &&
+                                      clean_lan && !limited && rtc->tx_mid_frame;
+            if (limited || !clean_lan || (rtc->last_audio_send_us && !allow_ll_audio_mid) || !rtc->tx_mid_frame) {
                 double deficit_bytes = -rtc->pacer_tokens_bytes;
                 double bytes_per_us = (pacing_bps / 8.0) / 1e6;
                 uint64_t wait_us = (bytes_per_us > 0.0)
@@ -936,7 +945,9 @@ int tailrtc_drain_tx_slab(tailrtc_t *rtc)
             rtc->protected_slot_idx = idx;
         }
 
-        if (rtc->last_audio_send_us && sent_bytes + slot->len > AUDIO_VIDEO_BURST_LIMIT) {
+        uint64_t audio_burst_limit = (uint64_t)max_burst_bytes;
+        if (audio_burst_limit < 16384ULL) audio_burst_limit = 16384ULL;
+        if (rtc->last_audio_send_us && sent_bytes + slot->len > audio_burst_limit) {
             rtc->pacer_next_wait_us = 50ULL;
             backpressure = 3;
             break;

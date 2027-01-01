@@ -115,9 +115,12 @@ export function resolveStreamPayload(prefs, { host = null, hostRefreshTier = 60,
     ? prefs.profile
     : (prefs?.dataSaver ? 'saver' : 'auto');
   const dataSaver = profile === 'saver';
-  const baseFps = dataSaver ? 30 : Math.min(hostRefreshTier, viewerHz);
-  const fpsLimit = FPS_LIMITS.includes(prefs?.fpsLimit) ? prefs.fpsLimit : null;
-  const fps = fpsLimit !== null ? Math.min(hostRefreshTier, fpsLimit) : baseFps;
+  const baseFps = dataSaver ? 30 : Math.max(60, Math.min(hostRefreshTier, viewerHz));
+  const rawFpsLimit = FPS_LIMITS.includes(prefs?.fpsLimit) ? prefs.fpsLimit : null;
+  const fpsLimit = (profile === 'gaming' && rawFpsLimit !== null && rawFpsLimit < 60) ? null : rawFpsLimit;
+  const fps = fpsLimit !== null
+    ? (profile === 'gaming' ? Math.max(60, Math.min(hostRefreshTier, fpsLimit)) : Math.min(hostRefreshTier, fpsLimit))
+    : baseFps;
   const explicitMbps = typeof prefs?.maxBitrateMbps === 'number' && Number.isFinite(prefs.maxBitrateMbps)
     ? prefs.maxBitrateMbps
     : null;

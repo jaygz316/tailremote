@@ -63,7 +63,7 @@ static int pw_push_format_params_locked(tr_capture_pw_t *pw,
                                         uint32_t req_w,
                                         uint32_t req_h,
                                         bool include_buf_meta) {
-    uint8_t pod_buf[4096];
+    uint8_t pod_buf[8192];
     struct spa_pod_builder b = SPA_POD_BUILDER_INIT(pod_buf, sizeof(pod_buf));
     const struct spa_pod *params[12];
     uint32_t n_params = tr_pw_build_hdr_params(
@@ -416,7 +416,7 @@ tr_capture_pw_t *tr_capture_pw_create_ex(tr_portal_session_t *portal, uint32_t n
     }
     pw_stream_add_listener(pw->stream, &pw->stream_listener, &k_pw_stream_events, pw);
 
-    uint8_t pod_buf[4096];
+    uint8_t pod_buf[8192];
     struct spa_pod_builder b = SPA_POD_BUILDER_INIT(pod_buf, sizeof(pod_buf));
     const struct spa_pod *params[8];
     uint32_t n_params = tr_pw_build_hdr_params(

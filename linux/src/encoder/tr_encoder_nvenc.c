@@ -58,7 +58,7 @@ static int ensure_cuda_input(tr_nvenc_ctx_t *enc, NV_ENC_BUFFER_FORMAT fmt) {
 }
 
 static void set_rate(NV_ENC_RC_PARAMS *rc, uint32_t bitrate_bps, tr_stream_profile_t profile) {
-    uint32_t div = (profile == TR_STREAM_PROFILE_GAMING) ? 16U :
+    uint32_t div = (profile == TR_STREAM_PROFILE_GAMING) ? 10U :
                    (profile == TR_STREAM_PROFILE_QUALITY) ? 4U : 8U;
     uint32_t vbv = bitrate_bps / div;
     if (vbv < 65536U) {
@@ -574,7 +574,7 @@ int tr_nvenc_encode(void *ctx_ptr, const tr_frame_t *frame, bool force_idr) {
 
     double t0 = mono_ms();
 
-    if (enc->codec != TR_CODEC_H264 && !enc->hdr) {
+    if (enc->codec != TR_CODEC_H264 && !enc->hdr && enc->profile != TR_STREAM_PROFILE_GAMING) {
         uint32_t fps = force_idr ? enc->fps : tr_refresh_fps(frame->settle_step, enc->fps);
         if (fps != enc->init_params.frameRateNum) reconfigure(enc, fps, enc->bitrate_bps);
     }

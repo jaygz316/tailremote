@@ -1,4 +1,5 @@
 #include "../tr_capture_pipewire.h"
+#include "tr_pw_dmabuf_mods.h"
 
 #ifdef TAILREMOTE_HAS_PIPEWIRE
 #include "../tr_capture_pipewire_internal.h"
@@ -54,6 +55,16 @@ uint32_t tr_pw_build_hdr_params(struct spa_pod_builder *b, const struct spa_pod 
                     SPA_POD_PROP_FLAG_MANDATORY | (hdr_fixed ? 0 : SPA_POD_PROP_FLAG_DONT_FIXATE));
                 if (hdr_fixed) {
                     spa_pod_builder_long(b, (int64_t)mod);
+                } else if (!p010) {
+                    uint64_t mods[24];
+                    size_t n_mods = tr_pw_query_dmabuf_modifiers(true, mods, 24);
+                    struct spa_pod_frame mod_choice;
+                    spa_pod_builder_push_choice(b, &mod_choice, SPA_CHOICE_Enum, 0);
+                    spa_pod_builder_long(b, (int64_t)mods[0]);
+                    for (size_t mi = 0; mi < n_mods; ++mi) {
+                        spa_pod_builder_long(b, (int64_t)mods[mi]);
+                    }
+                    spa_pod_builder_pop(b, &mod_choice);
                 } else {
                     struct spa_pod_frame mod_choice;
                     spa_pod_builder_push_choice(b, &mod_choice, SPA_CHOICE_Enum, 0);

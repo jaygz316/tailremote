@@ -214,6 +214,7 @@ set(TR_LINUX_SOURCES
   src/capture/pipewire/tr_capture_refresh.c
   src/capture/pipewire/tr_capture_hdr.c
   src/capture/pipewire/tr_capture_hdr_cursor.c
+  src/capture/pipewire/tr_pw_dmabuf_mods.c
   src/capture/tr_capture_pipewire.c
   src/capture/tr_capture_pipewire_shape.c
   src/capture/tr_capture_pipewire_cursor.c
@@ -576,6 +577,7 @@ if(BUILD_TESTING)
     src/capture/pipewire/tr_capture_refresh.c
     src/capture/pipewire/tr_capture_hdr.c
     src/capture/pipewire/tr_capture_hdr_cursor.c
+    src/capture/pipewire/tr_pw_dmabuf_mods.c
     src/capture/tr_capture_pipewire.c
     src/capture/tr_capture_pipewire_shape.c
     src/capture/tr_capture_pipewire_cursor.c

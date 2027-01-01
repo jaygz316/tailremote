@@ -102,9 +102,12 @@ export function viewerQualityFields(report, previous, video, dpr) {
     const codec = report.get(r.codecId);
     fields.viewerCodec = codec?.mimeType;
     fields.viewerCodecParameters = codec?.sdpFmtpLine;
-    for (const key of ['packetsLost', 'packetsReceived', 'pliCount', 'nackCount', 'keyFramesDecoded']) {
+    for (const key of ['packetsLost', 'packetsReceived', 'pliCount', 'nackCount', 'keyFramesDecoded', 'framesDropped']) {
       fields[key] = r[key];
     }
+    if (Number.isFinite(r.framesPerSecond)) fields.framesPerSecond = Math.round(r.framesPerSecond);
+    if (r.decoderImplementation) fields.decoderImplementation = r.decoderImplementation;
+    if (typeof r.powerEfficientDecoder === 'boolean') fields.powerEfficientDecoder = r.powerEfficientDecoder;
     const prev = previous?.get(r.id);
     if (prev && prev.ssrc === r.ssrc && r.timestamp > prev.timestamp) {
       const bytes = r.bytesReceived - prev.bytesReceived;
@@ -112,6 +115,11 @@ export function viewerQualityFields(report, previous, video, dpr) {
       const frames = r.framesDecoded - prev.framesDecoded;
       const qp = r.qpSum - prev.qpSum;
       if (frames > 0 && qp >= 0) fields.averageQp = +(qp / frames).toFixed(2);
+      const jbEmitted = r.jitterBufferEmittedCount - prev.jitterBufferEmittedCount;
+      const jbDelay = r.jitterBufferDelay - prev.jitterBufferDelay;
+      if (jbEmitted > 0 && jbDelay >= 0) {
+        fields.jitterBufferDelayMs = +(jbDelay * 1000 / jbEmitted).toFixed(1);
+      }
     }
     break;
   }
@@ -121,7 +129,7 @@ export function viewerQualityFields(report, previous, video, dpr) {
 function qualitySummary(row, viewer) {
   const hostKeys = ['displayId', 'sourceWidth', 'sourceHeight', 'width', 'height', 'codec',
     'codecProfile', 'codecLevel', 'codecParameters', 'targetBitrateBps', 'outputBitrateBps', 'encoderBitrateBps', 'quality',
-    'tailVisionMode', 'fallbackReason', 'settleRefinements', 'settleStopReason', 'encoder'];
+    'tailVisionMode', 'profile', 'capture', 'fallbackReason', 'settleRefinements', 'settleStopReason', 'encoder'];
   const fields = Object.fromEntries(hostKeys.map(key => [key, row?.[key]]));
   return Object.entries({ ...fields, ...viewer }).filter(([, value]) => value != null)
     .map(([key, value]) => key + '=' + value).join(', ');

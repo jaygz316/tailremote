@@ -1,5 +1,6 @@
 #ifdef TAILREMOTE_HAS_PIPEWIRE
 #include "capture/tr_capture_pipewire_internal.h"
+#include "capture/pipewire/tr_pw_dmabuf_mods.h"
 #include <spa/param/buffers.h>
 #include <spa/param/video/format-utils.h>
 #include <spa/pod/filter.h>
@@ -96,6 +97,12 @@ void test_hdr_negotiation(void) {
         const struct spa_pod *meta_params[4];
         uint32_t n = tr_pw_build_buffer_meta_params(&b, meta_params, allow != 0);
         CHECK(n == 4u);
+        const struct spa_pod_prop *bc = spa_pod_find_prop(meta_params[0], NULL, SPA_PARAM_BUFFERS_buffers);
+        CHECK(bc != NULL);
+        uint32_t bn = 0, bchoice = 0;
+        const struct spa_pod *bval = spa_pod_get_values(&bc->value, &bn, &bchoice);
+        CHECK(bval != NULL && bval->type == SPA_TYPE_Int && bn >= 1u);
+        CHECK(((const int32_t *)SPA_POD_BODY_CONST(bval))[0] == 6);
         const struct spa_pod_prop *dt = spa_pod_find_prop(meta_params[0], NULL, SPA_PARAM_BUFFERS_dataType);
         CHECK(dt != NULL);
         uint32_t n_vals = 0, choice = 0;
@@ -104,6 +111,69 @@ void test_hdr_negotiation(void) {
         const int32_t *vals = (const int32_t *)SPA_POD_BODY_CONST(val_pod);
         bool has_dmabuf = (((uint32_t)vals[0]) & (1u << SPA_DATA_DmaBuf)) != 0u;
         CHECK(has_dmabuf == (allow != 0));
+    }
+
+    uint64_t qmods[24];
+    size_t qn = tr_pw_query_dmabuf_modifiers(false, qmods, 24);
+    CHECK(qn >= 2u);
+    bool saw_linear = false, saw_invalid = false;
+    for (size_t i = 0; i < qn; i++) {
+        if (qmods[i] == TR_DRM_FORMAT_MOD_LINEAR) saw_linear = true;
+        if (qmods[i] == TR_DRM_FORMAT_MOD_INVALID) saw_invalid = true;
+    }
+    CHECK(saw_linear && saw_invalid);
+
+    {
+        uint8_t fmt_buf[8192];
+        struct spa_pod_builder b = SPA_POD_BUILDER_INIT(fmt_buf, sizeof(fmt_buf));
+        const struct spa_pod *params[4];
+        uint32_t n = tr_pw_build_enum_format_params(&b, params, 60u, true, false,
+            TR_DRM_FORMAT_MOD_INVALID, SPA_VIDEO_FORMAT_UNKNOWN, NULL, NULL, 0u, 0u);
+        CHECK(n >= 2u);
+        CHECK(spa_pod_find_prop(params[0], NULL, SPA_FORMAT_VIDEO_maxFramerate) != NULL);
+        CHECK(spa_pod_find_prop(params[1], NULL, SPA_FORMAT_VIDEO_maxFramerate) != NULL);
+        const struct spa_pod_prop *mp = spa_pod_find_prop(params[0], NULL, SPA_FORMAT_VIDEO_modifier);
+        CHECK(mp != NULL);
+        uint32_t mn = 0, mchoice = 0;
+        const struct spa_pod *mval = spa_pod_get_values(&mp->value, &mn, &mchoice);
+        CHECK(mval != NULL && mval->type == SPA_TYPE_Long && mn >= 3u);
+        /* Verify intersection with a tiled modifier offer when EGL reports one. */
+        if (qmods[0] != TR_DRM_FORMAT_MOD_LINEAR && qmods[0] != TR_DRM_FORMAT_MOD_INVALID) {
+            uint8_t prod_buf[1024], res_buf[4096];
+            struct spa_pod_builder pb = SPA_POD_BUILDER_INIT(prod_buf, sizeof(prod_buf));
+            struct spa_pod_frame pf, mf;
+            struct spa_rectangle sz = SPA_RECTANGLE(3840, 2160);
+            struct spa_fraction fr0 = SPA_FRACTION(0, 1);
+            struct spa_fraction fr60 = SPA_FRACTION(60, 1);
+            spa_pod_builder_push_object(&pb, &pf, SPA_TYPE_OBJECT_Format, SPA_PARAM_EnumFormat);
+            spa_pod_builder_add(&pb,
+                SPA_FORMAT_mediaType, SPA_POD_Id(SPA_MEDIA_TYPE_video),
+                SPA_FORMAT_mediaSubtype, SPA_POD_Id(SPA_MEDIA_SUBTYPE_raw),
+                SPA_FORMAT_VIDEO_format, SPA_POD_CHOICE_ENUM_Id(3,
+                    SPA_VIDEO_FORMAT_BGRA, SPA_VIDEO_FORMAT_BGRA, SPA_VIDEO_FORMAT_BGRx),
+                SPA_FORMAT_VIDEO_size, SPA_POD_Rectangle(&sz),
+                SPA_FORMAT_VIDEO_framerate, SPA_POD_Fraction(&fr0),
+                SPA_FORMAT_VIDEO_maxFramerate, SPA_POD_CHOICE_RANGE_Fraction(&fr60, &fr0, &fr60),
+                0);
+            spa_pod_builder_prop(&pb, SPA_FORMAT_VIDEO_modifier,
+                SPA_POD_PROP_FLAG_MANDATORY | SPA_POD_PROP_FLAG_DONT_FIXATE);
+            spa_pod_builder_push_choice(&pb, &mf, SPA_CHOICE_Enum, 0);
+            spa_pod_builder_long(&pb, (int64_t)qmods[0]);
+            spa_pod_builder_long(&pb, (int64_t)qmods[0]);
+            spa_pod_builder_pop(&pb, &mf);
+            const struct spa_pod *kwin_offer = spa_pod_builder_pop(&pb, &pf);
+            struct spa_pod_builder rb = SPA_POD_BUILDER_INIT(res_buf, sizeof(res_buf));
+            struct spa_pod *filtered = NULL;
+            CHECK(spa_pod_filter(&rb, &filtered, kwin_offer, params[0]) == 0);
+            const struct spa_pod_prop *fmp = spa_pod_find_prop(filtered, NULL, SPA_FORMAT_VIDEO_modifier);
+            CHECK(fmp != NULL);
+            uint32_t fn = 0, fchoice = 0;
+            const struct spa_pod *fval = spa_pod_get_values(&fmp->value, &fn, &fchoice);
+            CHECK(fval != NULL && fval->type == SPA_TYPE_Long && fn >= 1u);
+            const int64_t *fmods = (const int64_t *)SPA_POD_BODY_CONST(fval);
+            uint64_t cand = (uint64_t)fmods[0];
+            CHECK(tr_pw_select_dmabuf_modifier(&cand, 1u) == qmods[0]);
+        }
     }
 
     puts("test_hdr_negotiation: SPA HDR & DMA-BUF/SHM negotiation contracts passed");

@@ -307,6 +307,36 @@ void test_media_clock_contract(void)
     tailrtc_update_playout_delay(rtc, 16.0);
     check_playout(rtc, 0u);
 
+    /* Low-latency mode clears stale last_audio_send_us and uses 0..10 ms floor on clean LAN. */
+    tailrtc_set_low_latency_mode(rtc, 1);
+    check_playout(rtc, 1u);
+    rtc->last_audio_send_us = tailrtc_now_us() - 2000001ULL;
+    tailrtc_update_playout_delay(rtc, 2.0);
+    CHECK(rtc->last_audio_send_us == 0);
+    check_playout(rtc, 1u);
+    tailrtc_update_playout_delay(rtc, 25.0);
+    check_playout(rtc, 2u);
+    tailrtc_update_playout_delay(rtc, 50.0);
+    check_playout(rtc, 3u);
+    rtc->bwe.qdelay_ms = 40.0;
+    tailrtc_update_playout_delay(rtc, 2.0);
+    check_playout(rtc, 4u);
+    rtc->bwe.qdelay_ms = 0.0;
+    tailrtc_set_low_latency_mode(rtc, 0);
+
+    /* High-bitrate clean LAN audio pacing allows bursts up to AUDIO_VIDEO_BURST_LIMIT (128 KB). */
+    rtc->bwe.target_bps = 100000000u;
+    rtc->bwe.min_rtt_ms = 2.0;
+    rtc->bwe.burst_delivery_bps = 0.0;
+    rtc->last_audio_send_us = tailrtc_now_us();
+    {
+        double pace_bps = 0.0, max_burst = 0.0, max_debt = 0.0;
+        (void)compute_pacer_params(rtc, false, tailrtc_now_us(), &pace_bps, &max_burst, &max_debt);
+        CHECK(pace_bps >= 200000000.0);
+        CHECK(max_burst >= 65536.0 && max_burst <= (double)AUDIO_VIDEO_BURST_LIMIT);
+    }
+    rtc->last_audio_send_us = 0;
+
 #if defined(__APPLE__)
     uint64_t host_ns = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
 #else

@@ -110,6 +110,12 @@ test('resolveStreamPayload emits full profile fields when supportsStreamProfiles
     maxBitrateMbps: null,
   });
 
+  const gamingClamped = resolveStreamPayload(
+    { ...DEFAULTS, profile: 'gaming', fpsLimit: 30 },
+    { host, hostRefreshTier: 120, viewerHz: 60 },
+  );
+  assert.equal(gamingClamped.fps, 60);
+
   const quality = resolveStreamPayload(
     { ...DEFAULTS, profile: 'quality', jitterBuffer: 'smooth' },
     { host, hostRefreshTier: 60, viewerHz: 60 },
@@ -146,13 +152,13 @@ test('createJitterBufferController applies min, smooth, and auto modes and suppo
 
   ctrl.refresh();
   await new Promise((r) => setTimeout(r, 10));
-  assert.equal(receiver.jitterBufferTarget, 0);
-  assert.equal(receiver.playoutDelayHint, 0);
+  assert.equal(receiver.jitterBufferTarget, 10);
+  assert.equal(receiver.playoutDelayHint, 0.01);
 
   rttSec = 0.06;
   ctrl.refresh();
   await new Promise((r) => setTimeout(r, 10));
-  assert.equal(receiver.jitterBufferTarget, 10);
+  assert.equal(receiver.jitterBufferTarget, 20);
 
   mode = 'smooth';
   rttSec = 0.02;

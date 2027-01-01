@@ -3,6 +3,7 @@
 #endif
 
 #include "tr_capture_pipewire.h"
+#include "pipewire/tr_pw_dmabuf_mods.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -42,6 +43,7 @@ static const struct spa_pod *add_shm_format_pod(struct spa_pod_builder *b,
         spa_pod_builder_add(b,
             SPA_FORMAT_VIDEO_size, SPA_POD_CHOICE_RANGE_Rectangle(def_size, min_size, max_size),
             SPA_FORMAT_VIDEO_framerate, SPA_POD_CHOICE_RANGE_Fraction(def_fps, min_fps, max_fps),
+            SPA_FORMAT_VIDEO_maxFramerate, SPA_POD_CHOICE_RANGE_Fraction(def_fps, min_fps, max_fps),
             0);
     }
     return spa_pod_builder_pop(b, &f);
@@ -64,7 +66,7 @@ uint32_t tr_pw_build_enum_format_params(struct spa_pod_builder *b,
     struct spa_rectangle max_size = SPA_RECTANGLE(16384, 16384);
     struct spa_fraction def_fps   = SPA_FRACTION(target_fps, 1);
     struct spa_fraction min_fps   = SPA_FRACTION(0, 1);
-    struct spa_fraction max_fps   = SPA_FRACTION(target_fps > 60u ? target_fps : 60u, 1);
+    struct spa_fraction max_fps   = SPA_FRACTION((target_fps > 60u ? target_fps : 60u) + 1u, 1);
     uint32_t n_params = 0u;
 
     if (offer_dmabuf) {
@@ -92,11 +94,11 @@ uint32_t tr_pw_build_enum_format_params(struct spa_pod_builder *b,
                 spa_pod_builder_add(b, SPA_FORMAT_VIDEO_framerate,
                     SPA_POD_CHOICE_RANGE_Fraction(&def_fps, &min_fps, &max_fps), 0);
             }
-            if (has_req) {
-                spa_pod_builder_add(b, SPA_FORMAT_VIDEO_maxFramerate,
-                    SPA_POD_CHOICE_RANGE_Fraction(&def_fps, &min_fps, &max_fps), 0);
-            }
+            spa_pod_builder_add(b, SPA_FORMAT_VIDEO_maxFramerate,
+                SPA_POD_CHOICE_RANGE_Fraction(&def_fps, &min_fps, &max_fps), 0);
         } else {
+            uint64_t mods[24];
+            size_t n_mods = tr_pw_query_dmabuf_modifiers(false, mods, 24);
             spa_pod_builder_add(b,
                 SPA_FORMAT_VIDEO_format, SPA_POD_CHOICE_ENUM_Id(
                     5, SPA_VIDEO_FORMAT_BGRx, SPA_VIDEO_FORMAT_BGRx,
@@ -105,9 +107,10 @@ uint32_t tr_pw_build_enum_format_params(struct spa_pod_builder *b,
             spa_pod_builder_prop(b, SPA_FORMAT_VIDEO_modifier,
                                  SPA_POD_PROP_FLAG_MANDATORY | SPA_POD_PROP_FLAG_DONT_FIXATE);
             spa_pod_builder_push_choice(b, &f[1], SPA_CHOICE_Enum, 0);
-            spa_pod_builder_long(b, (int64_t)TR_DRM_FORMAT_MOD_LINEAR);
-            spa_pod_builder_long(b, (int64_t)TR_DRM_FORMAT_MOD_LINEAR);
-            spa_pod_builder_long(b, (int64_t)TR_DRM_FORMAT_MOD_INVALID);
+            spa_pod_builder_long(b, (int64_t)mods[0]);
+            for (size_t mi = 0; mi < n_mods; ++mi) {
+                spa_pod_builder_long(b, (int64_t)mods[mi]);
+            }
             spa_pod_builder_pop(b, &f[1]);
             if (has_req) {
                 spa_pod_builder_add(b,
@@ -119,6 +122,7 @@ uint32_t tr_pw_build_enum_format_params(struct spa_pod_builder *b,
                 spa_pod_builder_add(b,
                     SPA_FORMAT_VIDEO_size, SPA_POD_CHOICE_RANGE_Rectangle(&def_size, &min_size, &max_size),
                     SPA_FORMAT_VIDEO_framerate, SPA_POD_CHOICE_RANGE_Fraction(&def_fps, &min_fps, &max_fps),
+                    SPA_FORMAT_VIDEO_maxFramerate, SPA_POD_CHOICE_RANGE_Fraction(&def_fps, &min_fps, &max_fps),
                     0);
             }
         }
@@ -144,7 +148,7 @@ uint32_t tr_pw_build_buffer_meta_params(struct spa_pod_builder *b,
     out[0] = spa_pod_builder_add_object(
         b,
         SPA_TYPE_OBJECT_ParamBuffers, SPA_PARAM_Buffers,
-        SPA_PARAM_BUFFERS_buffers, SPA_POD_CHOICE_RANGE_Int(4, 2, 8),
+        SPA_PARAM_BUFFERS_buffers, SPA_POD_CHOICE_RANGE_Int(6, 2, 8),
         SPA_PARAM_BUFFERS_dataType, SPA_POD_CHOICE_FLAGS_Int((int32_t)data_types));
     out[1] = spa_pod_builder_add_object(
         b,

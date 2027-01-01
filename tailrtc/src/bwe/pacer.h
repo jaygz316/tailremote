@@ -3,7 +3,7 @@
 
 #include <math.h>
 
-enum { AUDIO_VIDEO_BURST_LIMIT = 16384 };
+enum { AUDIO_VIDEO_BURST_LIMIT = 131072 };
 
 static int compute_pacer_params(const tailrtc_t *rtc,
                                 bool refinement, uint64_t now_us,
@@ -20,8 +20,10 @@ static int compute_pacer_params(const tailrtc_t *rtc,
     double pacing_bps = target_bps * pacing_mult;
     if (pace_for_audio) {
         double delivery = rtc->bwe.burst_delivery_bps;
-        pacing_bps = delivery > 0.0 ? clamp_f64(delivery * 0.85, target_bps * 1.1, 240000000.0)
-                                    : 240000000.0;
+        double min_audio_pace = target_bps * 1.5;
+        double cap_audio_pace = fmax(300000000.0, min_audio_pace);
+        pacing_bps = delivery > 0.0 ? clamp_f64(delivery * 0.90, min_audio_pace, cap_audio_pace)
+                                    : fmax(target_bps * 2.0, 240000000.0);
     }
     if (pacing_bps < pacing_floor) pacing_bps = pacing_floor;
     double max_burst_bytes;
@@ -29,7 +31,7 @@ static int compute_pacer_params(const tailrtc_t *rtc,
     if (clean_lan) {
         max_debt_bytes = clamp_f64((pacing_bps / 8.0) * 0.004, 1500.0, 32768.0);
         if (pace_for_audio) {
-            max_burst_bytes = clamp_f64((pacing_bps / 8.0) * 0.001, 1500.0, AUDIO_VIDEO_BURST_LIMIT);
+            max_burst_bytes = clamp_f64((pacing_bps / 8.0) * 0.004, 16384.0, AUDIO_VIDEO_BURST_LIMIT);
         } else {
             max_burst_bytes = (pacing_bps / 8.0) * 0.040;
             if (max_burst_bytes < 262144.0) max_burst_bytes = 262144.0;

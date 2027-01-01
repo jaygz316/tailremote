@@ -471,7 +471,7 @@ void tailrtc_set_low_latency_mode(tailrtc_t *rtc, int enabled)
     }
     int v = enabled ? 1 : 0;
     atomic_store_explicit(&rtc->low_latency_mode, v, memory_order_release);
-    tailrtc_rtp_sender_set_playout_delay_bounds(&rtc->rtp_sender, 0u, v ? 0u : 2u);
+    tailrtc_rtp_sender_set_playout_delay_bounds(&rtc->rtp_sender, 0u, v ? 1u : 2u);
 }
 
 static int generate_session_answer(const tailrtc_t *rtc,

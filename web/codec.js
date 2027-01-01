@@ -479,7 +479,7 @@ export function createJitterBufferController(pc, isActive, nav = typeof navigato
   const applyForMode = (rttMs) => {
     const mode = getMode ? getMode() : 'auto';
     if (mode === 'min') {
-      applyVideo(rttMs !== null && rttMs >= 40 ? 10 : 0);
+      applyVideo(rttMs !== null && rttMs >= 40 ? 20 : 10);
       return;
     }
     if (mode === 'smooth') {

@@ -931,6 +931,12 @@ static void test_initial_rtt_bwe_start(void)
     CHECK(tailrtc_bwe_on_initial_rtt(&bwe, 1.2, &bps) == 1);
     CHECK(bps == 8000000u);
 
+    /* High-capacity gigabit LAN (max_bps >= 150 Mbps) starts at 50 Mbps */
+    tailrtc_bwe_init(&bwe, 300000u, 250000000u);
+    CHECK(tailrtc_bwe_on_initial_rtt(&bwe, 2.0, &bps) == 1);
+    CHECK(bps == 50000000u);
+    CHECK(bwe.target_bps == 50000000u);
+
     /* Ignored once TWCC feedback has started */
     tailrtc_bwe_init(&bwe, 300000u, 25000000u);
     bwe.num_deltas = 1;

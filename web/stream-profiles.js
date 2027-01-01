@@ -4,7 +4,7 @@ export const ENCODER_PRESETS = ['auto', 'p1', 'p2', 'p3', 'p4', 'p5', 'p6', 'p7'
 export const JITTER_MODES = ['auto', 'min', 'smooth'];
 export const HDR_MODES = ['auto', 'off'];
 export const FPS_LIMITS = [30, 60, 90, 120];
-export const BITRATE_OPTIONS = [5, 10, 20, 35, 50, 80, 100];
+export const BITRATE_OPTIONS = [10, 25, 50, 80, 100, 150, 200, 250, 350, 500];
 
 const ENCODER_LABELS = {
   auto: 'Auto',
@@ -56,8 +56,9 @@ export function profileDescKey(profile) {
 
 export function defaultAutoBitrateMbps(profile) {
   if (profile === 'saver') return 3;
-  if (profile === 'quality') return 80;
-  return 50;
+  if (profile === 'quality') return 250;
+  if (profile === 'gaming') return 150;
+  return 100;
 }
 
 export function normalizeStreamPrefs(saved = {}, defaults = {}, host = null, debugCodec = null) {
@@ -92,7 +93,7 @@ export function normalizeStreamPrefs(saved = {}, defaults = {}, host = null, deb
   prefs.encoderPreset = ENCODER_PRESETS.includes(src.encoderPreset) ? src.encoderPreset : 'auto';
   prefs.fpsLimit = FPS_LIMITS.includes(src.fpsLimit) ? src.fpsLimit : null;
 
-  const maxHostMbps = Number(host?.maxBitrateMbps) || 100;
+  const maxHostMbps = Number(host?.maxBitrateMbps) || 500;
   if (typeof src.maxBitrateMbps === 'number' && Number.isFinite(src.maxBitrateMbps) && src.maxBitrateMbps >= 1) {
     prefs.maxBitrateMbps = Math.min(maxHostMbps, Math.round(src.maxBitrateMbps));
   } else {
@@ -132,7 +133,7 @@ export function resolveStreamPayload(prefs, { host = null, hostRefreshTier = 60,
     const lowLatency = jitter === 'min' ? true : (jitter === 'smooth' ? false : profile === 'gaming');
     const maxBitrateMbps = explicitMbps !== null
       ? explicitMbps
-      : (dataSaver ? 3 : (profile === 'quality' ? 80 : null));
+      : (dataSaver ? 3 : (profile === 'quality' ? 250 : (profile === 'gaming' ? 150 : null)));
     return {
       fps,
       dataSaver,

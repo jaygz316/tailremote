@@ -40,7 +40,7 @@ static int test_commit(void *vctx, size_t len)
 
 static void test_slab_capacity_drops_and_wraparound(void)
 {
-    CHECK(TAILRTC_SLAB_SLOTS == 2048u);
+    CHECK(TAILRTC_SLAB_SLOTS == 4096u);
     const uint32_t half = TAILRTC_SLAB_SLOTS / 2u;
     tailrtc_slab_t *slab = (tailrtc_slab_t *)calloc(1, sizeof(*slab));
     CHECK(slab != NULL);

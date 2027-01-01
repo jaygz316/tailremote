@@ -27,7 +27,7 @@ test('normalizeStreamPrefs migrates legacy dataSaver and validates fields', () =
   const host = {
     codecs: ['AV1', 'H265', 'H264'],
     encoders: ['nvenc', 'sw'],
-    maxBitrateMbps: 100,
+    maxBitrateMbps: 500,
   };
   const legacySaver = normalizeStreamPrefs({ dataSaver: true }, DEFAULTS, host);
   assert.equal(legacySaver.profile, 'saver');
@@ -48,7 +48,7 @@ test('normalizeStreamPrefs migrates legacy dataSaver and validates fields', () =
       encoder: 'vaapi',
       encoderPreset: 'p9',
       fpsLimit: 75,
-      maxBitrateMbps: 250,
+      maxBitrateMbps: 800,
       jitterBuffer: 'bogus',
       hdrMode: 'invalid',
     },
@@ -61,7 +61,7 @@ test('normalizeStreamPrefs migrates legacy dataSaver and validates fields', () =
   assert.equal(clamped.encoder, 'auto');
   assert.equal(clamped.encoderPreset, 'auto');
   assert.equal(clamped.fpsLimit, null);
-  assert.equal(clamped.maxBitrateMbps, 100);
+  assert.equal(clamped.maxBitrateMbps, 500);
   assert.equal(clamped.jitterBuffer, 'auto');
   assert.equal(clamped.hdrMode, 'auto');
 });
@@ -107,7 +107,7 @@ test('resolveStreamPayload emits full profile fields when supportsStreamProfiles
     encoderPreset: 'p2',
     lowLatency: true,
     updateBitrate: true,
-    maxBitrateMbps: null,
+    maxBitrateMbps: 150,
   });
 
   const gamingClamped = resolveStreamPayload(
@@ -122,7 +122,7 @@ test('resolveStreamPayload emits full profile fields when supportsStreamProfiles
   );
   assert.equal(quality.profile, 'quality');
   assert.equal(quality.lowLatency, false);
-  assert.equal(quality.maxBitrateMbps, 80);
+  assert.equal(quality.maxBitrateMbps, 250);
 });
 
 test('needsReconnectForChange only reconnects for codec, encoder, hdrMode, or hdrChanged', () => {

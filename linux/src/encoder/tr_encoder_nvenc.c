@@ -323,7 +323,7 @@ void *tr_nvenc_create(const tr_encoder_cfg_t *cfg, tr_packet_cb on_pkt, void *us
         enc->enc_cfg.profileGUID = NV_ENC_AV1_PROFILE_MAIN_GUID;
         NV_ENC_CONFIG_AV1 *av1 = &enc->enc_cfg.encodeCodecConfig.av1Config;
         av1->level                    = NV_ENC_LEVEL_AV1_AUTOSELECT;
-        av1->tier                     = 0;
+        av1->tier                     = (enc->bitrate_bps > 100000000U) ? 1 : 0;
         av1->outputAnnexBFormat       = 0; /* raw OBU stream with size fields for RTP packetizer */
         av1->disableSeqHdr            = 0;
         av1->repeatSeqHdr             = 1;
@@ -419,6 +419,11 @@ void *tr_nvenc_create(const tr_encoder_cfg_t *cfg, tr_packet_cb on_pkt, void *us
     if (st != NV_ENC_SUCCESS &&
         enc->init_params.tuningInfo != NV_ENC_TUNING_INFO_ULTRA_LOW_LATENCY) {
         enc->init_params.tuningInfo = NV_ENC_TUNING_INFO_ULTRA_LOW_LATENCY;
+        st = enc->libs.fn.nvEncInitializeEncoder(enc->nv_enc, &enc->init_params);
+    }
+    if (st != NV_ENC_SUCCESS && cfg->codec == TR_CODEC_AV1 &&
+        enc->enc_cfg.encodeCodecConfig.av1Config.tier != 0) {
+        enc->enc_cfg.encodeCodecConfig.av1Config.tier = 0;
         st = enc->libs.fn.nvEncInitializeEncoder(enc->nv_enc, &enc->init_params);
     }
     if (st != NV_ENC_SUCCESS) {

@@ -3,7 +3,7 @@
 
 #include <math.h>
 
-enum { AUDIO_VIDEO_BURST_LIMIT = 131072 };
+enum { AUDIO_VIDEO_BURST_LIMIT = 262144 };
 
 static int compute_pacer_params(const tailrtc_t *rtc,
                                 bool refinement, uint64_t now_us,
@@ -21,9 +21,9 @@ static int compute_pacer_params(const tailrtc_t *rtc,
     if (pace_for_audio) {
         double delivery = rtc->bwe.burst_delivery_bps;
         double min_audio_pace = target_bps * 1.5;
-        double cap_audio_pace = fmax(300000000.0, min_audio_pace);
+        double cap_audio_pace = fmax(750000000.0, min_audio_pace);
         pacing_bps = delivery > 0.0 ? clamp_f64(delivery * 0.90, min_audio_pace, cap_audio_pace)
-                                    : fmax(target_bps * 2.0, 240000000.0);
+                                    : fmax(target_bps * 2.0, 500000000.0);
     }
     if (pacing_bps < pacing_floor) pacing_bps = pacing_floor;
     double max_burst_bytes;

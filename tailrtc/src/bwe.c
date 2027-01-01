@@ -79,7 +79,10 @@ int tailrtc_bwe_on_initial_rtt(tailrtc_bwe_t *bwe, double rtt_ms, uint32_t *out_
     if (bwe->had_overuse || bwe->num_deltas != 0) return 0;
     double start_bps;
     if (rtt_ms < 15.0) {
-        start_bps = (bwe->max_bps >= 30000000u) ? 18000000.0 : 12000000.0;
+        if (bwe->max_bps >= 150000000u) start_bps = 50000000.0;
+        else if (bwe->max_bps >= 80000000u) start_bps = 30000000.0;
+        else if (bwe->max_bps >= 30000000u) start_bps = 18000000.0;
+        else start_bps = 12000000.0;
     } else {
         start_bps = 10000000.0;
     }
@@ -388,7 +391,9 @@ static void aimd_update(tailrtc_bwe_t *bwe, int64_t now_us)
                     growth_per_sec = bwe->had_overuse ? 2.55 : 2.30;
                     add_bps_sec = 240000.0;
                 } else {
-                    growth_per_sec = 1.65 - 0.20 * wan_t;
+                    growth_per_sec = (!bwe->had_overuse && clean_link && wan_t == 0.0)
+                        ? 2.00
+                        : (1.65 - 0.20 * wan_t);
                 }
                 if (bwe->burst_ramp_until_us > now_us &&
                     bwe->last_loss_rate < 0.02 && eff_q < 35.0 &&

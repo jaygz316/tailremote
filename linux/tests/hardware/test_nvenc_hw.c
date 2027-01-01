@@ -414,7 +414,7 @@ int main(void) {
             .width = w,
             .height = h,
             .fps = 60,
-            .bitrate_bps = (pi == 0) ? 15000000u : 40000000u,
+            .bitrate_bps = (pi == 0) ? 150000000u : 250000000u,
             .profile = prof,
             .preset = TR_ENCODER_PRESET_AUTO,
         };
@@ -427,6 +427,31 @@ int main(void) {
                pname, pcap->count, pcap->first_len);
         tr_nvenc_destroy(penc);
         free(pcap);
+    }
+
+    /* High-bitrate AV1 Quality check (250 Mbps -> High Tier) */
+    {
+        pkt_cap_t *acap = (pkt_cap_t *)calloc(1, sizeof(*acap));
+        HW_CHECK(acap != NULL);
+        tr_encoder_cfg_t acfg = {
+            .codec = TR_CODEC_AV1,
+            .hdr = false,
+            .width = w,
+            .height = h,
+            .fps = 60,
+            .bitrate_bps = 250000000u,
+            .profile = TR_STREAM_PROFILE_QUALITY,
+            .preset = TR_ENCODER_PRESET_AUTO,
+        };
+        void *aenc = tr_nvenc_create(&acfg, on_hw_pkt, acap);
+        HW_CHECK(aenc != NULL);
+        int arc = tr_nvenc_encode(aenc, &frame, true);
+        HW_CHECK(arc == 0);
+        HW_CHECK(acap->count >= 1 && acap->first_len > 0 && acap->got_keyframe && acap->got_seq_hdr);
+        printf("[test_nvenc_hw] NVENC AV1 profile=quality 250Mbps PASS (pkts=%d, bytes=%zu)\n",
+               acap->count, acap->first_len);
+        tr_nvenc_destroy(aenc);
+        free(acap);
     }
 
     free(cap);

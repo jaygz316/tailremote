@@ -90,7 +90,7 @@ static char *build_status_json(tr_host_t *host, const tailhttp_req_t *req, bool 
     tr_jb_arr_end(&jb);
 
     tr_jb_kv_bool(&jb, "supportsStreamProfiles", true);
-    tr_jb_kv_uint(&jb, "maxBitrateMbps", 100u);
+    tr_jb_kv_uint(&jb, "maxBitrateMbps", 500u);
 
     if (host->tailvision) tr_jb_kv_bool(&jb, "supportsQualityMode", true);
     tr_jb_kv_bool(&jb, "sameDevice", local && !host->cfg.allow_local_offer);

@@ -633,7 +633,8 @@ export function initSession({
         request.encoderPreset = prefs.encoderPreset || 'auto';
         request.lowLatency = jitter === 'min' ? true : (jitter === 'smooth' ? false : profile === 'gaming');
         if (prefs.maxBitrateMbps != null) request.maxBitrateMbps = prefs.maxBitrateMbps;
-        else if (profile === 'quality') request.maxBitrateMbps = 80;
+        else if (profile === 'quality') request.maxBitrateMbps = 250;
+        else if (profile === 'gaming') request.maxBitrateMbps = 150;
       }
       if (host.supportsQualityMode) request.dataSaver = Boolean(prefs.dataSaver);
       else if (prefs.maxBitrateMbps != null) request.maxBitrateMbps = prefs.maxBitrateMbps;

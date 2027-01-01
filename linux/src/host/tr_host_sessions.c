@@ -109,7 +109,7 @@ static bool parse_bitrate_limit(const tr_jv_t *obj, uint32_t default_bps, uint32
     if (!tr_jv_is_num(v)) return false;
     double mbps = tr_jv_num(v, (double)default_bps / 1000000.0);
     if (mbps < 1.0) mbps = 1.0;
-    if (mbps > 100.0) mbps = 100.0;
+    if (mbps > 500.0) mbps = 500.0;
     *out = (uint32_t)(mbps * 1000000.0);
     return true;
 }
@@ -121,7 +121,8 @@ bool tr_host_parse_budget(const tr_jv_t *body, bool enabled, tr_stream_profile_t
         if (!tr_jv_is_bool(mode)) return false;
         budget->data_saver = tr_jv_bool(mode, false);
     }
-    uint32_t default_bps = (profile == TR_STREAM_PROFILE_QUALITY) ? 80000000u : 50000000u;
+    uint32_t default_bps = (profile == TR_STREAM_PROFILE_QUALITY) ? 250000000u :
+                           (profile == TR_STREAM_PROFILE_GAMING)  ? 150000000u : 100000000u;
     if (!budget->maximum_bps || tr_jv_is_bool(mode) || tr_jv_bool(tr_jv_get(body, "updateBitrate"), false))
         return parse_bitrate_limit(body, default_bps, &budget->maximum_bps);
     return true;

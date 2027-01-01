@@ -393,7 +393,7 @@ void tr_host_handle_offer(tr_host_t *host, tailhttp_conn_t *conn, const tailhttp
     s->encoder_preset = enc_preset;
     s->low_latency = low_latency;
     s->max_bitrate_bps = tr_video_limit(budget, 0, 0, (uint16_t)fps);
-    s->target_bitrate_bps = s->max_bitrate_bps > 12000000u ? 12000000u : s->max_bitrate_bps;
+    s->target_bitrate_bps = s->max_bitrate_bps > 25000000u ? 25000000u : s->max_bitrate_bps;
     s->show_cursor = show_cursor;
     s->audio_enabled = want_audio;
     s->host = host;

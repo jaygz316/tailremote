@@ -439,7 +439,7 @@ int tailrtc_sctp_is_dc_open(const tailrtc_sctp_t *sctp);
 /* ---- Session internal state & cross-module declarations ---- */
 #define TAILRTC_STUN_TX_RING 128u
 #define TAILRTC_MAX_PENDING_PEERS 8u
-#define TAILRTC_HISTORY_SLOTS 2048u
+#define TAILRTC_HISTORY_SLOTS 4096u
 #define TAILRTC_HISTORY_MASK  (TAILRTC_HISTORY_SLOTS - 1u)
 #define TAILRTC_AUDIO_RING_SLOTS 64u
 #define TAILRTC_AUDIO_RING_MASK  (TAILRTC_AUDIO_RING_SLOTS - 1u)

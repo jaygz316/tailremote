@@ -304,7 +304,7 @@ tailrtc_t *tailrtc_create(const tailrtc_config_t *config)
     rtc->is_dual_stack = dual_stack;
     set_nonblocking(rtc->sock);
     disable_udp_connreset(rtc->sock);
-    int buf_sz = 1024 * 1024;
+    int buf_sz = 4 * 1024 * 1024;
     (void)tailrtc_setsockopt(rtc->sock, SOL_SOCKET, SO_SNDBUF, &buf_sz, sizeof(buf_sz));
     (void)tailrtc_setsockopt(rtc->sock, SOL_SOCKET, SO_RCVBUF, &buf_sz, sizeof(buf_sz));
 #if !defined(_WIN32)

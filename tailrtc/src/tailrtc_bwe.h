@@ -6,7 +6,7 @@
 #include <stdint.h>
 
 /* ---- Pure C11 TWCC + Trendline Delay-Based GCC BWE ---- */
-#define TAILRTC_BWE_PKT_RING 4096u
+#define TAILRTC_BWE_PKT_RING 8192u
 #define TAILRTC_BWE_PKT_MASK (TAILRTC_BWE_PKT_RING - 1u)
 #define TAILRTC_BWE_FB_WIN   16384u
 #define TAILRTC_BWE_FB_MASK  (TAILRTC_BWE_FB_WIN - 1u)

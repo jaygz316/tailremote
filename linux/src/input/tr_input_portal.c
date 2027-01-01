@@ -129,8 +129,8 @@ void tr_input_portal_mouse_button(tr_input_portal_t *p, uint32_t button_index, b
         &p->state, (uint8_t)button_index, down, 0u, &k_portal_state_ops, p);
 }
 
-void tr_input_portal_mouse_wheel(tr_input_portal_t *p, double dx, double dy) {
-    if (!tr_input_portal_is_active(p) || !p->ops->pointer_axis) {
+void tr_input_portal_mouse_wheel_ex(tr_input_portal_t *p, double dx, double dy, bool is_pixel) {
+    if (!tr_input_portal_is_active(p)) {
         return;
     }
     if (!tr_wire_f64_finite(dx)) dx = 0.0;
@@ -139,12 +139,32 @@ void tr_input_portal_mouse_wheel(tr_input_portal_t *p, double dx, double dy) {
         return;
     }
     tr_input_state_wheel(&p->state, &k_portal_state_ops, p);
-    static const double k_portal_wheel_scale = 0.30;
     if (dx < -10000.0) dx = -10000.0;
     if (dx >  10000.0) dx =  10000.0;
     if (dy < -10000.0) dy = -10000.0;
     if (dy >  10000.0) dy =  10000.0;
+    if (!is_pixel && p->ops->pointer_axis_discrete) {
+        if (dy != 0.0) {
+            int32_t steps = (int32_t)llround(dy / 100.0);
+            if (steps == 0) steps = (dy > 0.0) ? 1 : -1;
+            (void)p->ops->pointer_axis_discrete(p->ctx, 0u, steps);
+        }
+        if (dx != 0.0) {
+            int32_t steps = (int32_t)llround(dx / 100.0);
+            if (steps == 0) steps = (dx > 0.0) ? 1 : -1;
+            (void)p->ops->pointer_axis_discrete(p->ctx, 1u, steps);
+        }
+        return;
+    }
+    if (!p->ops->pointer_axis) {
+        return;
+    }
+    static const double k_portal_wheel_scale = 0.30;
     (void)p->ops->pointer_axis(p->ctx, dx * k_portal_wheel_scale, dy * k_portal_wheel_scale);
+}
+
+void tr_input_portal_mouse_wheel(tr_input_portal_t *p, double dx, double dy) {
+    tr_input_portal_mouse_wheel_ex(p, dx, dy, true);
 }
 
 void tr_input_portal_magnify(tr_input_portal_t *p, tr_magnify_phase_t phase,

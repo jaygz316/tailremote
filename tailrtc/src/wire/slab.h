@@ -50,6 +50,7 @@ void tailrtc_slab_commit_write_ex(tailrtc_slab_t *slab,
                                   bool refinement);
 const uint8_t *tailrtc_slab_peek_read(tailrtc_slab_t *slab, uint32_t *out_idx, uint16_t *out_len, uint64_t *out_enqueue_ms);
 tailrtc_slab_slot_t *tailrtc_slab_peek_slot(tailrtc_slab_t *slab, uint32_t *out_idx);
+tailrtc_slab_slot_t *tailrtc_slab_peek_at(tailrtc_slab_t *slab, uint32_t offset, uint32_t *out_idx);
 void tailrtc_slab_release_read(tailrtc_slab_t *slab, uint32_t idx);
 uint32_t tailrtc_slab_used(const tailrtc_slab_t *slab);
 

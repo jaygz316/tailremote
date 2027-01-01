@@ -1,3 +1,6 @@
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE
+#endif
 #include "tailrtc_internal.h"
 
 #include <errno.h>
@@ -5,6 +8,9 @@
 #if !defined(_WIN32)
 #include <poll.h>
 #include <sys/select.h>
+#endif
+#if defined(__linux__)
+#include <sys/resource.h>
 #endif
 
 #if defined(__APPLE__)
@@ -166,6 +172,12 @@ void tailrtc_wake_io_thread(tailrtc_t *rtc)
 #if defined(_WIN32)
     if (rtc->wake_event) {
         (void)SetEvent(rtc->wake_event);
+    }
+#elif defined(__linux__)
+    if (rtc->wake_fd >= 0) {
+        uint64_t one = 1ULL;
+        ssize_t ignored = write(rtc->wake_fd, &one, sizeof(one));
+        (void)ignored;
     }
 #else
     if (rtc->wake_pipe[1] >= 0) {
@@ -401,7 +413,13 @@ static void send_outbound_stun_checks(tailrtc_t *rtc)
     }
 }
 
-#if !defined(_WIN32)
+#if defined(__linux__)
+static void drain_wake_fd(tailrtc_t *rtc)
+{
+    uint64_t v = 0;
+    while (read(rtc->wake_fd, &v, sizeof(v)) > 0) {}
+}
+#elif !defined(_WIN32)
 static void drain_wake_fd(tailrtc_t *rtc)
 {
     uint8_t drain[64];
@@ -467,6 +485,19 @@ static int io_wait_events(tailrtc_t *rtc, int tx_backpressure, int *sock_readabl
         }
     }
     if (mask_changed) *sock_readable = 1;
+    return 0;
+#elif defined(__linux__)
+    struct pollfd fds[2] = {
+        { rtc->sock, (short)(POLLIN | (tx_backpressure == 1 ? POLLOUT : 0)), 0 },
+        { rtc->wake_fd, POLLIN, 0 }
+    };
+    struct timespec ts = {
+        .tv_sec = (time_t)(wait_us / 1000000ULL),
+        .tv_nsec = (long)((wait_us % 1000000ULL) * 1000ULL),
+    };
+    if (ppoll(fds, 2, &ts, NULL) < 0 && errno != EINTR) return -1;
+    if (fds[1].revents & POLLIN) drain_wake_fd(rtc);
+    *sock_readable = (fds[0].revents & POLLIN) != 0;
     return 0;
 #else
     if (tx_backpressure != 1 && wait_us < 15000ULL &&
@@ -627,6 +658,9 @@ static void *io_thread_main(void *arg)
     tailrtc_t *rtc = (tailrtc_t *)arg;
 #if defined(__APPLE__)
     (void)pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+#elif defined(__linux__)
+    (void)pthread_setname_np(pthread_self(), "tailrtc-io");
+    (void)setpriority(PRIO_PROCESS, 0, -5);
 #endif
     tailrtc_mutex_lock(&rtc->send_lock);
     tailrtc_mutex_unlock(&rtc->send_lock);

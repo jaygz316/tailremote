@@ -57,6 +57,18 @@ tailrtc_slab_slot_t *tailrtc_slab_peek_slot(tailrtc_slab_t *slab, uint32_t *out_
     return &slab->slots[tail & TAILRTC_SLAB_MASK];
 }
 
+tailrtc_slab_slot_t *tailrtc_slab_peek_at(tailrtc_slab_t *slab, uint32_t offset, uint32_t *out_idx)
+{
+    uint32_t tail = atomic_load_explicit(&slab->tail, memory_order_relaxed);
+    uint32_t head = atomic_load_explicit(&slab->head, memory_order_acquire);
+    if ((head - tail) <= offset) {
+        return NULL;
+    }
+    uint32_t idx = tail + offset;
+    *out_idx = idx;
+    return &slab->slots[idx & TAILRTC_SLAB_MASK];
+}
+
 const uint8_t *tailrtc_slab_peek_read(tailrtc_slab_t *slab, uint32_t *out_idx, uint16_t *out_len, uint64_t *out_enqueue_ms)
 {
     tailrtc_slab_slot_t *slot = tailrtc_slab_peek_slot(slab, out_idx);

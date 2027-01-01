@@ -3,6 +3,8 @@
 #ifdef TAILREMOTE_HAS_PIPEWIRE
 #include "../tr_capture_pipewire_internal.h"
 #include "tr_capture_refresh.h"
+#include <spa/buffer/meta.h>
+#include <string.h>
 #include <time.h>
 
 static int64_t now_us(void) {
@@ -92,7 +94,12 @@ void tr_pw_on_process(void *userdata) {
         tr_pw_update_cursor_meta(&pw->cursor, b->buffer,
                                  &pw->cursor_x, &pw->cursor_y, &pw->has_cursor_pos);
         struct spa_data *d = &b->buffer->datas[0];
-        if (d->chunk && d->chunk->size > 0 &&
+        bool empty_damage = false;
+        const struct spa_meta *dmg = spa_buffer_find_meta(b->buffer, SPA_META_VideoDamage);
+        if (dmg && pw->last_buffer && d->chunk && (d->chunk->flags & SPA_CHUNK_FLAG_EMPTY) != 0) {
+            empty_damage = true;
+        }
+        if (d->chunk && d->chunk->size > 0 && !empty_damage &&
             !(d->chunk->flags & SPA_CHUNK_FLAG_CORRUPTED)) {
             if (pw->last_buffer) pw_stream_queue_buffer(pw->stream, pw->last_buffer);
             pw->last_buffer = b;
@@ -102,8 +109,20 @@ void tr_pw_on_process(void *userdata) {
         }
     }
     if (pw->last_buffer) {
-        tr_pw_emit_frame(pw, captured, 0);
-        schedule_refresh(pw, 0);
+        if (captured || atomic_load(&pw->show_cursor)) {
+            tr_pw_emit_frame(pw, captured, 0);
+            schedule_refresh(pw, 0);
+        } else if (pw->cursor.shape_known && pw->on_frame) {
+            tr_frame_t cf;
+            memset(&cf, 0, sizeof(cf));
+            cf.width = pw->width;
+            cf.height = pw->height;
+            cf.dmabuf_fd = -1;
+            cf.has_cursor_shape = true;
+            cf.cursor_shape = pw->cursor.shape;
+            cf.cursor_only = true;
+            pw->on_frame(&cf, pw->userdata);
+        }
     }
 }
 

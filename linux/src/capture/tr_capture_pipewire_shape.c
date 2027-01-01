@@ -11,7 +11,7 @@ static void *watch_theme(void *userdata) {
     while (!atomic_load(&pw->stopping)) {
         struct timespec deadline;
         clock_gettime(CLOCK_MONOTONIC, &deadline);
-        deadline.tv_sec++;
+        deadline.tv_sec += 15;
         pthread_mutex_lock(&pw->size_mu);
         int rc = 0;
         while (!atomic_load(&pw->stopping) && rc != ETIMEDOUT)

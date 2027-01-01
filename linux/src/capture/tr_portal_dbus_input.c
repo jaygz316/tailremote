@@ -18,12 +18,14 @@ static int portal_input_call(void *ctx, enum tr_portal_input op,
     tr_portal_session_t *ps = route->session;
     pthread_mutex_lock(&ps->mu);
     int r = -1;
+    bool used_dbus = false;
     if (!atomic_load(&ps->open)) goto done;
     if (ps->eis) {
         r = tr_portal_eis_input(ps, route->stream, op, x, y, code, state);
         goto done;
     }
     if (!ps->bus) goto done;
+    used_dbus = true;
     sd_bus_message *m = NULL;
     r = sd_bus_message_new_method_call(ps->bus, &m, TR_PORTAL_DEST, TR_PORTAL_PATH,
                                        TR_PORTAL_IFACE_RD, methods[op]);
@@ -52,7 +54,7 @@ static int portal_input_call(void *ctx, enum tr_portal_input op,
     sd_bus_message_unref(m);
 done:
     pthread_mutex_unlock(&ps->mu);
-    if (r >= 0) tr_portal_monitor_wake(ps);
+    if (used_dbus && r >= 0) tr_portal_monitor_wake(ps);
     return r < 0 ? -1 : 0;
 }
 

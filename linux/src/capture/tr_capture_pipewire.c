@@ -65,7 +65,7 @@ static int pw_push_format_params_locked(tr_capture_pw_t *pw,
                                         bool include_buf_meta) {
     uint8_t pod_buf[4096];
     struct spa_pod_builder b = SPA_POD_BUILDER_INIT(pod_buf, sizeof(pod_buf));
-    const struct spa_pod *params[10];
+    const struct spa_pod *params[12];
     uint32_t n_params = tr_pw_build_hdr_params(
         &b, params, (uint32_t)atomic_load(&pw->target_fps), offer_dmabuf, fixated_mod,
         mod, fix_fmt, fix_size, fix_fps, req_w, req_h, atomic_load(&pw->hdr_requested));
@@ -80,9 +80,9 @@ static void update_buffer_params_locked(tr_capture_pw_t *pw) {
     if (!pw || !pw->stream || !pw->has_format) {
         return;
     }
-    uint8_t pod_buf[512];
+    uint8_t pod_buf[768];
     struct spa_pod_builder b = SPA_POD_BUILDER_INIT(pod_buf, sizeof(pod_buf));
-    const struct spa_pod *params[3];
+    const struct spa_pod *params[4];
     uint32_t n = tr_pw_build_buffer_meta_params(&b, params, pw_wants_dmabuf(pw) && pw->has_modifier);
     pw_stream_update_params(pw->stream, params, n);
 }

@@ -37,6 +37,7 @@ struct tr_audio {
     int64_t last_sent_pts_us;
     int clock_anchored;
     int has_sent;
+    unsigned silence_run;
     bool running;
 
 #ifdef TAILREMOTE_HAS_PIPEWIRE
@@ -132,9 +133,17 @@ static void on_stream_process(void *userdata) {
                                                     pkt,
                                                     (int)sizeof(pkt));
                 if (pkt_len > 0) {
-                    audio->last_sent_pts_us = audio->frame_pts_us;
-                    audio->has_sent = 1;
-                    audio->on_opus_pkt(pkt, (size_t)pkt_len, audio->frame_pts_us, audio->userdata);
+                    bool is_silence = (pkt_len == 3);
+                    if (is_silence) {
+                        audio->silence_run++;
+                    } else {
+                        audio->silence_run = 0u;
+                    }
+                    if (!is_silence || audio->silence_run <= 2u) {
+                        audio->last_sent_pts_us = audio->frame_pts_us;
+                        audio->has_sent = 1;
+                        audio->on_opus_pkt(pkt, (size_t)pkt_len, audio->frame_pts_us, audio->userdata);
+                    }
                 }
             }
             audio->accum_frames = 0;
@@ -198,6 +207,7 @@ int tr_audio_start(tr_audio_t *audio) {
     audio->last_sent_pts_us = 0;
     audio->clock_anchored = 0;
     audio->has_sent = 0;
+    audio->silence_run = 0u;
 
     audio->loop = pw_thread_loop_new("tailremote-audio", NULL);
     if (!audio->loop) {
@@ -307,6 +317,7 @@ void tr_audio_stop(tr_audio_t *audio) {
     audio->last_sent_pts_us = 0;
     audio->clock_anchored = 0;
     audio->has_sent = 0;
+    audio->silence_run = 0u;
     audio->running = false;
 }
 

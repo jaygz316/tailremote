@@ -95,7 +95,7 @@ void test_hdr_negotiation(void) {
         struct spa_pod_builder b = SPA_POD_BUILDER_INIT(meta_buf, sizeof(meta_buf));
         const struct spa_pod *meta_params[4];
         uint32_t n = tr_pw_build_buffer_meta_params(&b, meta_params, allow != 0);
-        CHECK(n == 3u);
+        CHECK(n == 4u);
         const struct spa_pod_prop *dt = spa_pod_find_prop(meta_params[0], NULL, SPA_PARAM_BUFFERS_dataType);
         CHECK(dt != NULL);
         uint32_t n_vals = 0, choice = 0;

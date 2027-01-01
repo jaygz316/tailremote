@@ -5,7 +5,7 @@
 
 #include <pthread.h>
 
-#define TR_VAAPI_DMABUF_CACHE_SIZE 4
+#define TR_VAAPI_DMABUF_CACHE_SIZE 8
 
 typedef struct {
     int         fd;

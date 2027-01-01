@@ -521,7 +521,7 @@ static void emit_vptr_axis_locked(struct zwlr_virtual_pointer_v1 *vptr,
     zwlr_virtual_pointer_v1_axis_source(vptr, WL_POINTER_AXIS_SOURCE_CONTINUOUS);
 }
 
-static void mouse_wheel_locked(struct tr_input *in, double dx, double dy) {
+static void mouse_wheel_locked(struct tr_input *in, double dx, double dy, bool is_pixel) {
     if (!isfinite(dx)) dx = 0.0;
     if (!isfinite(dy)) dy = 0.0;
     if (dx == 0.0 && dy == 0.0) {
@@ -536,20 +536,39 @@ static void mouse_wheel_locked(struct tr_input *in, double dx, double dy) {
     if (in->vptr && in->display) {
         static const double k_wayland_wheel_scale = 0.30;
         const uint32_t ts = tr_input_now_ms();
-        if (dy != 0.0) {
-            wl_fixed_t fy = wl_fixed_from_double(dy * k_wayland_wheel_scale);
-            if (fy == 0) fy = (dy > 0.0) ? 1 : -1;
-            emit_vptr_axis_locked(in->vptr, ts, WL_POINTER_AXIS_VERTICAL_SCROLL, fy);
-        }
-        if (dx != 0.0) {
-            wl_fixed_t fx = wl_fixed_from_double(dx * k_wayland_wheel_scale);
-            if (fx == 0) fx = (dx > 0.0) ? 1 : -1;
-            emit_vptr_axis_locked(in->vptr, ts, WL_POINTER_AXIS_HORIZONTAL_SCROLL, fx);
+        if (!is_pixel) {
+            if (dy != 0.0) {
+                int32_t steps = (int32_t)llround(dy / 100.0);
+                if (steps == 0) steps = (dy > 0.0) ? 1 : -1;
+                wl_fixed_t fy = wl_fixed_from_double(dy * k_wayland_wheel_scale);
+                if (fy == 0) fy = (dy > 0.0) ? 1 : -1;
+                zwlr_virtual_pointer_v1_axis_discrete(in->vptr, ts, WL_POINTER_AXIS_VERTICAL_SCROLL, fy, steps);
+                zwlr_virtual_pointer_v1_axis_source(in->vptr, WL_POINTER_AXIS_SOURCE_WHEEL);
+            }
+            if (dx != 0.0) {
+                int32_t steps = (int32_t)llround(dx / 100.0);
+                if (steps == 0) steps = (dx > 0.0) ? 1 : -1;
+                wl_fixed_t fx = wl_fixed_from_double(dx * k_wayland_wheel_scale);
+                if (fx == 0) fx = (dx > 0.0) ? 1 : -1;
+                zwlr_virtual_pointer_v1_axis_discrete(in->vptr, ts, WL_POINTER_AXIS_HORIZONTAL_SCROLL, fx, steps);
+                zwlr_virtual_pointer_v1_axis_source(in->vptr, WL_POINTER_AXIS_SOURCE_WHEEL);
+            }
+        } else {
+            if (dy != 0.0) {
+                wl_fixed_t fy = wl_fixed_from_double(dy * k_wayland_wheel_scale);
+                if (fy == 0) fy = (dy > 0.0) ? 1 : -1;
+                emit_vptr_axis_locked(in->vptr, ts, WL_POINTER_AXIS_VERTICAL_SCROLL, fy);
+            }
+            if (dx != 0.0) {
+                wl_fixed_t fx = wl_fixed_from_double(dx * k_wayland_wheel_scale);
+                if (fx == 0) fx = (dx > 0.0) ? 1 : -1;
+                emit_vptr_axis_locked(in->vptr, ts, WL_POINTER_AXIS_HORIZONTAL_SCROLL, fx);
+            }
         }
         zwlr_virtual_pointer_v1_frame(in->vptr);
         wl_display_flush(in->display);
     } else if (tr_input_portal_is_active(&in->portal)) {
-        tr_input_portal_mouse_wheel(&in->portal, dx, dy);
+        tr_input_portal_mouse_wheel_ex(&in->portal, dx, dy, is_pixel);
     }
 }
 
@@ -598,7 +617,9 @@ static void magnify_locked(struct tr_input *in, tr_magnify_phase_t phase,
 
 static void wire_cb_move(void *ctx, double nx, double ny) { mouse_move_locked((struct tr_input *)ctx, nx, ny); }
 static void wire_cb_button(void *ctx, uint32_t b, bool down) { mouse_button_locked((struct tr_input *)ctx, b, down); }
-static void wire_cb_wheel(void *ctx, double dx, double dy) { mouse_wheel_locked((struct tr_input *)ctx, dx, dy); }
+static void wire_cb_wheel(void *ctx, double dx, double dy, bool is_pixel) {
+    mouse_wheel_locked((struct tr_input *)ctx, dx, dy, is_pixel);
+}
 static void wire_cb_magnify(void *ctx, tr_magnify_phase_t p, bool hp, double nx, double ny, double a) {
     magnify_locked((struct tr_input *)ctx, p, hp, nx, ny, a);
 }
@@ -629,8 +650,14 @@ bool tr_input_handle_wire(tr_input_t *in, tr_wire_seq_t *seq,
     const bool poll_hypr = (frame->op == TR_WIRE_OP_KEY_DOWN ||
                             frame->op == TR_WIRE_OP_KEY_UP ||
                             frame->op == TR_WIRE_OP_TEXT);
+    const bool is_pointer_op = (frame->op == TR_WIRE_OP_MOUSE_MOVE ||
+                                frame->op == TR_WIRE_OP_MOUSE_DOWN ||
+                                frame->op == TR_WIRE_OP_MOUSE_UP ||
+                                frame->op == TR_WIRE_OP_WHEEL);
     pthread_mutex_lock(&in->lock);
-    tr_input_sync_events_locked(in, false, poll_hypr);
+    if (!is_pointer_op || in->vptr || in->vkbd || !tr_input_portal_is_active(&in->portal)) {
+        tr_input_sync_events_locked(in, false, poll_hypr);
+    }
     bool ok = tr_input_wire_dispatch_locked(
         &in->wire_state, seq, frame, &k_wayland_wire_backend, in, out_request_focus);
     pthread_mutex_unlock(&in->lock);
@@ -661,7 +688,7 @@ void tr_input_mouse_wheel(tr_input_t *in, double dx, double dy) {
     pthread_mutex_lock(&in->lock);
     tr_input_sync_events_locked(in, false, false);
     tr_input_state_wheel(&in->wire_state, &k_wayland_state_ops, in);
-    mouse_wheel_locked(in, dx, dy);
+    mouse_wheel_locked(in, dx, dy, true);
     pthread_mutex_unlock(&in->lock);
 }
 

@@ -31,6 +31,7 @@ bool tr_input_portal_is_active(const tr_input_portal_t *p);
 void tr_input_portal_mouse_move(tr_input_portal_t *p, double norm_x, double norm_y);
 void tr_input_portal_mouse_button(tr_input_portal_t *p, uint32_t button_index, bool down);
 void tr_input_portal_mouse_wheel(tr_input_portal_t *p, double dx, double dy);
+void tr_input_portal_mouse_wheel_ex(tr_input_portal_t *p, double dx, double dy, bool is_pixel);
 void tr_input_portal_magnify(tr_input_portal_t *p, tr_magnify_phase_t phase,
                              bool has_pos, double norm_x, double norm_y, double amount);
 void tr_input_portal_key(tr_input_portal_t *p, uint32_t evdev_keycode, bool down);

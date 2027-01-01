@@ -66,6 +66,7 @@ typedef struct {
     bool y_invert;
     bool has_cursor_shape;
     uint8_t cursor_shape;
+    bool cursor_only;
 } tr_frame_t;
 
 typedef void (*tr_frame_cb)(const tr_frame_t *frame, void *userdata);

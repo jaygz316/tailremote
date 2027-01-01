@@ -4,6 +4,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef TAILREMOTE_HAS_SDBUS
+#include <systemd/sd-bus.h>
+#endif
 
 static void setting(const char *path, const char *key, char *out, size_t cap) {
     FILE *f = fopen(path, "r");
@@ -41,20 +44,60 @@ void tr_cursor_theme_settings(tr_cursor_theme_t *s) {
         if (!size[0]) setting(path, index == 2 ? "cursorSize" : "gtk-cursor-theme-size", size, sizeof(size));
     }
     if (desktop && strstr(desktop, "GNOME") && !getenv("XCURSOR_THEME")) {
-        FILE *f = popen("gsettings get org.gnome.desktop.interface cursor-theme 2>/dev/null", "r");
-        if (f) {
-            char value[256];
-            if (fgets(value, sizeof(value), f)) {
-                char *p = value + (value[0] == '\'');
-                p[strcspn(p, "'\r\n")] = 0;
-                if (*p) snprintf(s->theme, sizeof(s->theme), "%s", p);
+        bool got_theme = false, got_size = false;
+#ifdef TAILREMOTE_HAS_SDBUS
+        sd_bus *bus = NULL;
+        if (sd_bus_open_user(&bus) >= 0 && bus) {
+            (void)sd_bus_set_method_call_timeout(bus, 500000ULL);
+            sd_bus_message *reply = NULL;
+            if (sd_bus_call_method(bus, "org.freedesktop.portal.Desktop",
+                                   "/org/freedesktop/portal/desktop",
+                                   "org.freedesktop.portal.Settings", "Read",
+                                   NULL, &reply, "ss",
+                                   "org.gnome.desktop.interface", "cursor-theme") >= 0 && reply) {
+                const char *val = NULL;
+                if (sd_bus_message_enter_container(reply, 'v', "v") >= 0 &&
+                    sd_bus_message_read(reply, "v", "s", &val) >= 0 && val && val[0]) {
+                    snprintf(s->theme, sizeof(s->theme), "%s", val);
+                    got_theme = true;
+                }
             }
-            pclose(f);
+            sd_bus_message_unref(reply);
+            reply = NULL;
+            if (sd_bus_call_method(bus, "org.freedesktop.portal.Desktop",
+                                   "/org/freedesktop/portal/desktop",
+                                   "org.freedesktop.portal.Settings", "Read",
+                                   NULL, &reply, "ss",
+                                   "org.gnome.desktop.interface", "cursor-size") >= 0 && reply) {
+                int32_t sz = 0;
+                if (sd_bus_message_enter_container(reply, 'v', "v") >= 0 &&
+                    sd_bus_message_read(reply, "v", "i", &sz) >= 0 && sz > 0) {
+                    snprintf(size, sizeof(size), "%d", (int)sz);
+                    got_size = true;
+                }
+            }
+            sd_bus_message_unref(reply);
+            sd_bus_flush_close_unref(bus);
         }
-        f = popen("gsettings get org.gnome.desktop.interface cursor-size 2>/dev/null", "r");
-        if (f) {
-            if (!fgets(size, sizeof(size), f)) size[0] = '\0';
-            pclose(f);
+#endif
+        if (!got_theme) {
+            FILE *f = popen("gsettings get org.gnome.desktop.interface cursor-theme 2>/dev/null", "r");
+            if (f) {
+                char value[256];
+                if (fgets(value, sizeof(value), f)) {
+                    char *p = value + (value[0] == '\'');
+                    p[strcspn(p, "'\r\n")] = 0;
+                    if (*p) snprintf(s->theme, sizeof(s->theme), "%s", p);
+                }
+                pclose(f);
+            }
+        }
+        if (!got_size) {
+            FILE *f = popen("gsettings get org.gnome.desktop.interface cursor-size 2>/dev/null", "r");
+            if (f) {
+                if (!fgets(size, sizeof(size), f)) size[0] = '\0';
+                pclose(f);
+            }
         }
     }
     const char *theme = getenv("XCURSOR_THEME"), *env_size = getenv("XCURSOR_SIZE");

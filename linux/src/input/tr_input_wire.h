@@ -10,7 +10,7 @@
 typedef struct {
     void (*mouse_move)(void *ctx, double norm_x, double norm_y);
     void (*mouse_button)(void *ctx, uint32_t button_index, bool down);
-    void (*mouse_wheel)(void *ctx, double dx, double dy);
+    void (*mouse_wheel)(void *ctx, double dx, double dy, bool is_pixel);
     void (*magnify)(void *ctx, tr_magnify_phase_t phase,
                     bool has_pos, double norm_x, double norm_y, double amount);
     void (*key)(void *ctx, const char *dom_code, bool down, uint8_t mods);
@@ -90,7 +90,8 @@ static inline bool tr_input_wire_dispatch_frame_locked(
                                 tr_wire_u16_to_norm(frame->u.wheel.y));
         }
         if (backend->mouse_wheel) {
-            backend->mouse_wheel(ctx, (double)frame->u.wheel.dx, (double)frame->u.wheel.dy);
+            backend->mouse_wheel(ctx, (double)frame->u.wheel.dx, (double)frame->u.wheel.dy,
+                                 frame->u.wheel.is_pixel);
         }
         return true;
 

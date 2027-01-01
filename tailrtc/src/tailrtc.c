@@ -17,6 +17,9 @@
 #if !defined(__APPLE__)
 #include <sys/random.h>
 #endif
+#if defined(__linux__)
+#include <sys/eventfd.h>
+#endif
 #endif
 
 #if defined(_WIN32)
@@ -172,6 +175,8 @@ void tailrtc_free_resources(tailrtc_t *rtc)
     }
     if (rtc->wake_event) { CloseHandle(rtc->wake_event); rtc->wake_event = NULL; }
     if (rtc->pacer_timer) { CloseHandle(rtc->pacer_timer); rtc->pacer_timer = NULL; }
+#elif defined(__linux__)
+    if (rtc->wake_fd >= 0) { close(rtc->wake_fd); rtc->wake_fd = -1; }
 #else
     if (rtc->wake_pipe[0] >= 0) { close(rtc->wake_pipe[0]); rtc->wake_pipe[0] = -1; }
     if (rtc->wake_pipe[1] >= 0) { close(rtc->wake_pipe[1]); rtc->wake_pipe[1] = -1; }
@@ -199,7 +204,9 @@ tailrtc_t *tailrtc_create(const tailrtc_config_t *config)
         return NULL;
     }
     rtc->sock = TAILRTC_INVALID_SOCK;
-#if !defined(_WIN32)
+#if defined(__linux__)
+    rtc->wake_fd = -1;
+#elif !defined(_WIN32)
     rtc->wake_pipe[0] = -1;
     rtc->wake_pipe[1] = -1;
 #endif
@@ -299,6 +306,14 @@ tailrtc_t *tailrtc_create(const tailrtc_config_t *config)
     int buf_sz = 1024 * 1024;
     (void)tailrtc_setsockopt(rtc->sock, SOL_SOCKET, SO_SNDBUF, &buf_sz, sizeof(buf_sz));
     (void)tailrtc_setsockopt(rtc->sock, SOL_SOCKET, SO_RCVBUF, &buf_sz, sizeof(buf_sz));
+#if !defined(_WIN32)
+    /* DSCP AF41 (0x88) maps to Wi-Fi WMM AC_VI video queue on Linux mac80211. */
+    int dscp_af41 = 0x88;
+    (void)tailrtc_setsockopt(rtc->sock, IPPROTO_IP, IP_TOS, &dscp_af41, sizeof(dscp_af41));
+    if (dual_stack) {
+        (void)tailrtc_setsockopt(rtc->sock, IPPROTO_IPV6, IPV6_TCLASS, &dscp_af41, sizeof(dscp_af41));
+    }
+#endif
 
 #if defined(_WIN32)
     rtc->sock_event = WSACreateEvent();
@@ -318,6 +333,12 @@ tailrtc_t *tailrtc_create(const tailrtc_config_t *config)
         return NULL;
     }
     rtc->sock_event_mask = FD_READ;
+#elif defined(__linux__)
+    rtc->wake_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    if (rtc->wake_fd < 0) {
+        tailrtc_destroy(rtc);
+        return NULL;
+    }
 #else
     if (pipe(rtc->wake_pipe) != 0) {
         tailrtc_destroy(rtc);

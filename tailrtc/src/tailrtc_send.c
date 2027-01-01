@@ -43,11 +43,10 @@ int tailrtc_send_audio_packet(tailrtc_t *rtc,
         return 0;
     }
 
-    tailrtc_mutex_lock(&rtc->audio_lock);
+    /* Strictly SPSC ring: PipeWire audio thread writes, I/O thread reads. */
     uint32_t head = atomic_load_explicit(&rtc->audio_head, memory_order_relaxed);
     uint32_t tail = atomic_load_explicit(&rtc->audio_tail, memory_order_acquire);
     if ((head - tail) >= TAILRTC_AUDIO_RING_SLOTS) {
-        tailrtc_mutex_unlock(&rtc->audio_lock);
         return -2;
     }
     tailrtc_audio_slot_t *slot = &rtc->audio_ring[head & TAILRTC_AUDIO_RING_MASK];
@@ -55,7 +54,6 @@ int tailrtc_send_audio_packet(tailrtc_t *rtc,
     slot->len = (uint16_t)len;
     slot->rtp_ts = rtp_ts_48khz;
     atomic_store_explicit(&rtc->audio_head, head + 1u, memory_order_release);
-    tailrtc_mutex_unlock(&rtc->audio_lock);
 
     tailrtc_wake_io_thread(rtc);
     return 0;

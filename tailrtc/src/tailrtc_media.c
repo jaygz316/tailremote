@@ -1,7 +1,13 @@
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE
+#endif
 #include "tailrtc_internal.h"
 
 #include <errno.h>
 #include <string.h>
+#if defined(__linux__)
+#include <sys/socket.h>
+#endif
 
 int tailrtc_maybe_send_rtcp_sr(tailrtc_t *rtc)
 {
@@ -426,12 +432,18 @@ static uint16_t build_audio_rtp(tailrtc_t *rtc, const tailrtc_audio_slot_t *slot
 /* Priority audio drain on io_thread before video pacing. */
 void tailrtc_drain_audio_ring(tailrtc_t *rtc)
 {
-    if (rtc->last_audio_send_us > 0) {
-        tailrtc_update_playout_delay(rtc, rtc->io_rtt_ms);
-    }
     uint32_t tail = atomic_load_explicit(&rtc->audio_tail, memory_order_relaxed);
     uint32_t head = atomic_load_explicit(&rtc->audio_head, memory_order_acquire);
     if (tail == head) {
+        if (rtc->last_audio_send_us > 0) {
+            uint64_t check_us = tailrtc_now_us();
+            if (!atomic_load_explicit(&rtc->audio_enabled, memory_order_acquire) ||
+                check_us - rtc->last_audio_send_us > 2000000ULL ||
+                check_us - rtc->last_playout_check_us >= 250000ULL) {
+                rtc->last_playout_check_us = check_us;
+                tailrtc_update_playout_delay(rtc, rtc->io_rtt_ms);
+            }
+        }
         return;
     }
 
@@ -527,6 +539,9 @@ int tailrtc_drain_tx_slab(tailrtc_t *rtc)
             tailrtc_slab_release_read(&rtc->tx_slab, idx);
         }
         rtc->has_protected_slot = 0;
+#if defined(__linux__)
+        rtc->protected_batch_count = 0;
+#endif
         rtc->tx_mid_frame = 0;
         rtc->rtx_pending_count = 0;
         atomic_store_explicit(&rtc->slab_kf_pending, 0, memory_order_release);
@@ -568,6 +583,254 @@ int tailrtc_drain_tx_slab(tailrtc_t *rtc)
     uint64_t sent_pkts = 0;
     uint64_t sent_bytes = 0;
 
+#if defined(__linux__)
+    for (; slot; slot = tailrtc_slab_peek_slot(&rtc->tx_slab, &idx)) {
+        bool refining = tailrtc_slab_refining(&rtc->tx_slab, idx);
+        if (refinement != refining) {
+            refinement = refining;
+            limited = refill_pacer_tokens(rtc, refinement, &pacing_bps, &max_burst_bytes, &max_debt_bytes);
+        }
+        if (rtc->pacer_tokens_bytes < 0.0) {
+            if (rtc->tx_mid_frame &&
+                (slot->len < 12u || rtp_header_ts(slot->data) != rtc->tx_mid_frame_ts)) {
+                rtc->tx_mid_frame = 0;
+            }
+            if (!rtc->tx_mid_frame) {
+                uint64_t now_ms = tailrtc_now_ms();
+                const uint64_t stale_ms = in_overuse ? 180ULL : 250ULL;
+                if (now_ms > slot->enqueue_ms && (now_ms - slot->enqueue_ms) > stale_ms) {
+                    tailrtc_mutex_lock(&rtc->send_lock);
+                    uint32_t dropped = tailrtc_slab_used(&rtc->tx_slab);
+                    tailrtc_slab_release_read(&rtc->tx_slab, idx + dropped - 1u);
+                    atomic_store_explicit(&rtc->slab_kf_pending, 1, memory_order_release);
+                    tailrtc_mutex_unlock(&rtc->send_lock);
+                    rtc->has_protected_slot = 0;
+                    rtc->protected_batch_count = 0;
+                    rtc->pacer_tokens_bytes = clean_lan ? max_burst_bytes : 0.0;
+                    atomic_fetch_add_explicit(&rtc->tx_slab.drops, dropped, memory_order_relaxed);
+                    break;
+                }
+            }
+            if (limited || !clean_lan || rtc->last_audio_send_us || !rtc->tx_mid_frame) {
+                double deficit_bytes = -rtc->pacer_tokens_bytes;
+                double bytes_per_us = (pacing_bps / 8.0) / 1e6;
+                uint64_t wait_us = (bytes_per_us > 0.0)
+                    ? ((uint64_t)(deficit_bytes / bytes_per_us) + 1ULL)
+                    : 1000ULL;
+                if (wait_us < 50ULL) {
+                    wait_us = 50ULL;
+                } else if (wait_us > 15000ULL) {
+                    wait_us = 15000ULL;
+                }
+                rtc->pacer_next_wait_us = wait_us;
+                backpressure = 3;
+                break;
+            }
+        }
+
+        struct mmsghdr msgs[16];
+        struct iovec iovs[16];
+        tailrtc_slab_slot_t *batch_slots[16];
+        uint32_t batch_idxs[16];
+        uint32_t batch_n = 0;
+        double est_tokens = rtc->pacer_tokens_bytes;
+        uint64_t batch_bytes = 0;
+        int sim_mid_frame = rtc->tx_mid_frame;
+        uint32_t sim_mid_ts = rtc->tx_mid_frame_ts;
+        bool drop_head = false;
+
+        for (uint32_t off = 0; off < 16u; ++off) {
+            uint32_t cidx = 0;
+            tailrtc_slab_slot_t *cslot = tailrtc_slab_peek_at(&rtc->tx_slab, off, &cidx);
+            if (!cslot) break;
+            if (off > 0) {
+                if (tailrtc_slab_refining(&rtc->tx_slab, cidx) != refinement) break;
+                if (est_tokens < 0.0) {
+                    if (sim_mid_frame &&
+                        (cslot->len < 12u || rtp_header_ts(cslot->data) != sim_mid_ts)) {
+                        sim_mid_frame = 0;
+                    }
+                    if (limited || !clean_lan || rtc->last_audio_send_us || !sim_mid_frame) {
+                        break;
+                    }
+                }
+            }
+
+            bool already_prot = (off < rtc->protected_batch_count &&
+                                 rtc->protected_batch_indices[off] == cidx);
+            if (!already_prot) {
+                uint16_t raw_len = cslot->len;
+                uint8_t hdr_len = cslot->hdr_len;
+                uint8_t twcc_off = cslot->twcc_offset;
+                if (raw_len < 12u || raw_len > TAILRTC_SLAB_SLOT_SIZE - 32u) {
+                    if (off == 0) {
+                        drop_head = true;
+                    }
+                    break;
+                }
+                uint16_t seq = (uint16_t)(((uint16_t)cslot->data[2] << 8) | cslot->data[3]);
+                tailrtc_rtp_hist_entry_t *hist = &rtc->rtp_history[seq & TAILRTC_HISTORY_MASK];
+                hist->seq = seq;
+                hist->hdr_len = hdr_len >= 12u ? hdr_len : 12u;
+                hist->payload_len = raw_len >= hist->hdr_len ? (uint16_t)(raw_len - hist->hdr_len) : 0u;
+                hist->twcc_offset = twcc_off;
+                hist->send_ms = tailrtc_now_ms();
+                hist->last_rtx_ms = 0;
+                memcpy(hist->data, cslot->data, raw_len);
+                hist->valid = 1u;
+
+                int has_twcc = (twcc_off >= 16u && (size_t)twcc_off + 2u <= raw_len);
+                uint16_t cand_twcc_seq = rtc->twcc_seq;
+                if (has_twcc) {
+                    cslot->data[twcc_off] = (uint8_t)((cand_twcc_seq >> 8) & 0xFFu);
+                    cslot->data[twcc_off + 1u] = (uint8_t)(cand_twcc_seq & 0xFFu);
+                }
+
+                int len_io = (int)raw_len;
+                int prc = tailrtc_srtp_protect_rtp(srtp, cslot->data, &len_io, (int)TAILRTC_SLAB_SLOT_SIZE);
+                if (prc != 0 || len_io <= 0 || len_io > (int)TAILRTC_SLAB_SLOT_SIZE) {
+                    if (off == 0) {
+                        drop_head = true;
+                    }
+                    break;
+                }
+                if (has_twcc) {
+                    rtc->twcc_seq = (uint16_t)(cand_twcc_seq + 1u);
+                    rtc->protected_batch_has_twcc[off] = 1u;
+                    rtc->protected_batch_twcc_seq[off] = cand_twcc_seq;
+                } else {
+                    rtc->protected_batch_has_twcc[off] = 0u;
+                }
+                cslot->len = (uint16_t)len_io;
+                rtc->protected_batch_indices[off] = cidx;
+                rtc->protected_batch_count = off + 1u;
+            }
+
+            if (rtc->last_audio_send_us && sent_bytes + batch_bytes + cslot->len > AUDIO_VIDEO_BURST_LIMIT) {
+                if (off == 0) {
+                    rtc->pacer_next_wait_us = 50ULL;
+                    backpressure = 3;
+                }
+                break;
+            }
+
+            batch_slots[batch_n] = cslot;
+            batch_idxs[batch_n] = cidx;
+            iovs[batch_n].iov_base = cslot->data;
+            iovs[batch_n].iov_len = (size_t)cslot->len;
+            memset(&msgs[batch_n], 0, sizeof(msgs[batch_n]));
+            msgs[batch_n].msg_hdr.msg_name = &rtc->remote_addr;
+            msgs[batch_n].msg_hdr.msg_namelen = rtc->remote_addr_len;
+            msgs[batch_n].msg_hdr.msg_iov = &iovs[batch_n];
+            msgs[batch_n].msg_hdr.msg_iovlen = 1;
+            batch_bytes += (uint64_t)cslot->len;
+            est_tokens -= (double)cslot->len;
+            if (est_tokens < -max_debt_bytes) est_tokens = -max_debt_bytes;
+            if ((cslot->data[1] & 0x80u) == 0u) {
+                sim_mid_frame = 1;
+                sim_mid_ts = rtp_header_ts(cslot->data);
+            } else {
+                sim_mid_frame = 0;
+            }
+            batch_n++;
+        }
+
+        if (drop_head) {
+            rtc->tx_mid_frame = 0;
+            atomic_fetch_add_explicit(&rtc->tx_slab.drops, 1u, memory_order_relaxed);
+            rtc->protected_batch_count = 0;
+            tailrtc_slab_release_read(&rtc->tx_slab, idx);
+            continue;
+        }
+        if (batch_n == 0) {
+            break;
+        }
+
+        int nsent = sendmmsg(rtc->sock, msgs, batch_n, 0);
+        if (nsent < 0) {
+            int err = errno;
+            if (err == EINTR) {
+                continue;
+            }
+            if (err == EAGAIN || err == EWOULDBLOCK || err == ENOBUFS) {
+                int is_nobufs = (err == ENOBUFS);
+                uint64_t now_ms = tailrtc_now_ms();
+                if (rtc->socket_stall_since_ms == 0) {
+                    rtc->socket_stall_since_ms = now_ms;
+                }
+                if (now_ms > rtc->socket_stall_since_ms && (now_ms - rtc->socket_stall_since_ms) > 150ULL) {
+                    uint64_t dropped = 0;
+                    do {
+                        tailrtc_slab_release_read(&rtc->tx_slab, idx);
+                        dropped++;
+                    } while ((slot = tailrtc_slab_peek_slot(&rtc->tx_slab, &idx)) != NULL &&
+                             now_ms > slot->enqueue_ms && (now_ms - slot->enqueue_ms) > 150ULL);
+                    rtc->protected_batch_count = 0;
+                    rtc->socket_stall_since_ms = 0;
+                    rtc->tx_mid_frame = 0;
+                    atomic_fetch_add_explicit(&rtc->tx_slab.drops, dropped, memory_order_relaxed);
+                    request_keyframe = 1;
+                    continue;
+                }
+                backpressure = is_nobufs ? 2 : 1;
+                break;
+            }
+            rtc->tx_mid_frame = 0;
+            atomic_fetch_add_explicit(&rtc->tx_slab.drops, 1u, memory_order_relaxed);
+            if (rtc->protected_batch_count > 1u) {
+                uint32_t rem = rtc->protected_batch_count - 1u;
+                memmove(&rtc->protected_batch_indices[0], &rtc->protected_batch_indices[1], rem * sizeof(uint32_t));
+                memmove(&rtc->protected_batch_twcc_seq[0], &rtc->protected_batch_twcc_seq[1], rem * sizeof(uint16_t));
+                memmove(&rtc->protected_batch_has_twcc[0], &rtc->protected_batch_has_twcc[1], rem * sizeof(uint8_t));
+                rtc->protected_batch_count = rem;
+            } else {
+                rtc->protected_batch_count = 0;
+            }
+            tailrtc_slab_release_read(&rtc->tx_slab, idx);
+            continue;
+        }
+        rtc->socket_stall_since_ms = 0;
+
+        uint32_t sent_n = (uint32_t)nsent;
+        int64_t send_us = (int64_t)tailrtc_now_us();
+        for (uint32_t i = 0; i < sent_n; ++i) {
+            unsigned int plen = msgs[i].msg_len > 0 ? msgs[i].msg_len : (unsigned int)batch_slots[i]->len;
+            if (rtc->protected_batch_has_twcc[i]) {
+                tailrtc_bwe_on_packet_sent(&rtc->bwe,
+                                           rtc->protected_batch_twcc_seq[i],
+                                           send_us,
+                                           (uint16_t)plen,
+                                           0);
+            }
+            if ((batch_slots[i]->data[1] & 0x80u) == 0u) {
+                rtc->tx_mid_frame = 1;
+                rtc->tx_mid_frame_ts = rtp_header_ts(batch_slots[i]->data);
+            } else {
+                rtc->tx_mid_frame = 0;
+            }
+            rtc->pacer_tokens_bytes -= (double)plen;
+            if (rtc->pacer_tokens_bytes < -max_debt_bytes) {
+                rtc->pacer_tokens_bytes = -max_debt_bytes;
+            }
+            sent_pkts++;
+            sent_bytes += (uint64_t)plen;
+        }
+        if (rtc->protected_batch_count > sent_n) {
+            uint32_t rem = rtc->protected_batch_count - sent_n;
+            memmove(&rtc->protected_batch_indices[0], &rtc->protected_batch_indices[sent_n], rem * sizeof(uint32_t));
+            memmove(&rtc->protected_batch_twcc_seq[0], &rtc->protected_batch_twcc_seq[sent_n], rem * sizeof(uint16_t));
+            memmove(&rtc->protected_batch_has_twcc[0], &rtc->protected_batch_has_twcc[sent_n], rem * sizeof(uint8_t));
+            rtc->protected_batch_count = rem;
+        } else {
+            rtc->protected_batch_count = 0;
+        }
+        tailrtc_slab_release_read(&rtc->tx_slab, batch_idxs[sent_n - 1u]);
+        if (sent_n < batch_n) {
+            backpressure = 1;
+            break;
+        }
+    }
+#else
     for (; slot; slot = tailrtc_slab_peek_slot(&rtc->tx_slab, &idx)) {
         bool refining = tailrtc_slab_refining(&rtc->tx_slab, idx);
         if (refinement != refining) {
@@ -739,6 +1002,7 @@ int tailrtc_drain_tx_slab(tailrtc_t *rtc)
         sent_bytes += (uint64_t)sent;
         tailrtc_slab_release_read(&rtc->tx_slab, idx);
     }
+#endif
 
     if (sent_pkts > 0) {
         atomic_fetch_add_explicit(&rtc->packets_sent, sent_pkts, memory_order_relaxed);

@@ -170,7 +170,6 @@ int tr_portal_eis_fd(tr_portal_session_t *ps) {
 
 bool tr_portal_eis_pointer_motion_abs(tr_portal_session_t *ps, const tr_portal_stream_t *stream,
                                       double x, double y) {
-    tr_portal_eis_dispatch(ps);
     uint32_t w, h;
     tr_portal_stream_size(ps, stream, &w, &h);
     if (!w || !h) return false;

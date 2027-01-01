@@ -479,6 +479,8 @@ struct tailrtc_s {
     HANDLE wake_event;
     HANDLE pacer_timer;
     long sock_event_mask;
+#elif defined(__linux__)
+    int wake_fd;
 #else
     int wake_pipe[2];
 #endif
@@ -549,6 +551,12 @@ struct tailrtc_s {
     uint32_t protected_slot_idx;
     uint16_t protected_slot_twcc_seq;
     int protected_slot_has_twcc;
+#if defined(__linux__)
+    uint32_t protected_batch_count;
+    uint32_t protected_batch_indices[16];
+    uint16_t protected_batch_twcc_seq[16];
+    uint8_t protected_batch_has_twcc[16];
+#endif
     double pacer_tokens_bytes;
     uint64_t pacer_last_us;
     uint64_t pacer_next_wait_us;
@@ -559,6 +567,7 @@ struct tailrtc_s {
     uint64_t last_impairment_us;
     int playout_elevated;
     uint64_t last_audio_send_us;
+    uint64_t last_playout_check_us;
     tailrtc_bwe_t bwe;
     tailrtc_rtp_hist_entry_t rtp_history[TAILRTC_HISTORY_SLOTS];
 

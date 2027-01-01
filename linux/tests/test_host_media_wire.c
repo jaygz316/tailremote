@@ -128,8 +128,9 @@ static void rec_mouse_button(void *ctx, uint32_t button_index, bool down) {
     g_rec.mouse_down = down;
 }
 
-static void rec_mouse_wheel(void *ctx, double dx, double dy) {
+static void rec_mouse_wheel(void *ctx, double dx, double dy, bool is_pixel) {
     (void)ctx;
+    (void)is_pixel;
     g_rec.mouse_wheel_calls++;
     g_rec.wheel_dx = dx;
     g_rec.wheel_dy = dy;

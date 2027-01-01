@@ -23,7 +23,7 @@ static int compute_pacer_params(const tailrtc_t *rtc,
         double min_audio_pace = target_bps * 1.5;
         double cap_audio_pace = fmax(750000000.0, min_audio_pace);
         pacing_bps = delivery > 0.0 ? clamp_f64(delivery * 0.90, min_audio_pace, cap_audio_pace)
-                                    : fmax(target_bps * 2.0, 500000000.0);
+                                    : fmax(target_bps * 2.0, 240000000.0);
     }
     if (pacing_bps < pacing_floor) pacing_bps = pacing_floor;
     double max_burst_bytes;
@@ -31,7 +31,11 @@ static int compute_pacer_params(const tailrtc_t *rtc,
     if (clean_lan) {
         max_debt_bytes = clamp_f64((pacing_bps / 8.0) * 0.004, 1500.0, 32768.0);
         if (pace_for_audio) {
-            max_burst_bytes = clamp_f64((pacing_bps / 8.0) * 0.004, 16384.0, AUDIO_VIDEO_BURST_LIMIT);
+            if (rtc->bwe.burst_delivery_bps <= 0.0 && target_bps <= 25000000.0) {
+                max_burst_bytes = 16384.0;
+            } else {
+                max_burst_bytes = clamp_f64((pacing_bps / 8.0) * 0.004, 16384.0, AUDIO_VIDEO_BURST_LIMIT);
+            }
         } else {
             max_burst_bytes = (pacing_bps / 8.0) * 0.040;
             if (max_burst_bytes < 262144.0) max_burst_bytes = 262144.0;

@@ -305,7 +305,8 @@ jobs:
             cmake ninja-build gcc pkgconf-pkg-config \
             wayland-devel wayland-protocols-devel libdrm-devel pipewire-devel \
             openssl openssl-devel pam-devel systemd-devel libei-devel rpm-build \
-            python3 binutils dbus-daemon desktop-file-utils nodejs npm
+            python3 binutils dbus-daemon desktop-file-utils libxkbcommon xkeyboard-config nodejs npm
+          dnf install -y --enablerepo=fedora-cisco-openh264 --setopt=install_weak_deps=False openh264
           ESBUILD_VERSION="0.28.2"
           npm install --prefix /opt/tailremote-esbuild --no-save --ignore-scripts "esbuild@${ESBUILD_VERSION}" terser@5.44.1
           ESBUILD_BIN="/opt/tailremote-esbuild/node_modules/@esbuild/linux-x64/bin/esbuild"

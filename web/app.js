@@ -63,7 +63,10 @@ startViewer();
 function startViewer() {
   initLanguage();
   const codecQuery = new URLSearchParams(location.search).get('codec')?.toLowerCase();
-  const debugCodec = codecQuery === 'h264' ? 'H264' : codecQuery === 'h265' ? 'H265' : 'auto';
+  const debugCodec = codecQuery === 'h264' ? 'H264'
+    : codecQuery === 'h265' ? 'H265'
+      : codecQuery === 'av1' ? 'AV1'
+        : null;
   document.body.classList.add('view-mode');
   const video = $('screen');
   const touchViewer =
@@ -205,7 +208,7 @@ function startViewer() {
   const prefKey = () => 'tailremote.display.' + display.id;
   function save() {
     if (!display || !prefs) return;
-    writeStorage('localStorage', prefKey(), JSON.stringify(Object.fromEntries(Object.entries(prefs).filter(([key]) => key !== 'codec'))));
+    writeStorage('localStorage', prefKey(), JSON.stringify(prefs));
   }
   const setLabel = (id, text) => {
     const el = $(id);
@@ -473,7 +476,7 @@ function startViewer() {
     } else {
       prefs.dataSaver = Boolean(prefs.dataSaver);
     }
-    prefs.codec = debugCodec;
+    prefs.codec = debugCodec ?? (['auto', 'AV1', 'H265', 'H264'].includes(saved.codec) ? saved.codec : 'auto');
     prefs.fps = streamMode(prefs).fps;
     const hostCodecs = Array.isArray(host.codecs) ? host.codecs : [];
     if (prefs.codec !== 'auto' && !hostCodecs.includes(prefs.codec)) prefs.codec = 'auto';

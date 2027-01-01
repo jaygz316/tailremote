@@ -89,8 +89,13 @@ export function shouldPreferHdr(dataSaver, display, hostCodecs, effectiveCodec, 
 export function sortVideoCodecs(localCodecs, preferred, autoHEVC, preferHdr = false) {
   const priority = (c) => {
     const name = String(c.mimeType).replace(/^video\//i, '').replaceAll('.', '').toUpperCase();
-    if (name !== preferred) return (autoHEVC || preferHdr) && name === 'H264' ? 2 : 3;
+    if (name !== preferred) {
+      return (autoHEVC || preferHdr || preferred === 'AV1') && name === 'H264' ? 2 : 3;
+    }
     const fmtp = (c.sdpFmtpLine || '').toLowerCase();
+    if (preferred === 'AV1') {
+      return (!fmtp || /(?:^|;)\s*profile=0(?:$|;)/.test(fmtp)) ? 0 : 1;
+    }
     if (preferred === 'H265' && preferHdr) {
       return /(?:^|;)\s*profile-id=2(?:$|;)/.test(fmtp) ? 0 : 1;
     }
@@ -162,6 +167,25 @@ export async function probeHEVCLevel(display, fps, requirePowerEfficient = true,
   if (supportedLevel || profileId !== 1) return supportedLevel;
 
   return runProbe(`${base}-bare`, () => 'video/H265', (info) => info.supported);
+}
+
+export async function supportsEfficientAV1(hostCodecs, receiverCodecs, display, fps) {
+  if (!(hostCodecs || []).includes('AV1') || !navigator.mediaCapabilities?.decodingInfo) return false;
+  if (!(receiverCodecs || []).some((c) => String(c.mimeType).toLowerCase() === 'video/av1')) return false;
+  const w = Math.max(2, Math.floor(display.pixelWidth / 2) * 2);
+  const h = Math.max(2, Math.floor(display.pixelHeight / 2) * 2);
+  const video = {
+    contentType: 'video/AV1',
+    width: w,
+    height: h,
+    framerate: fps,
+    bitrate: Math.min(50000000, Math.round(w * h * fps * 0.10)),
+  };
+  return cachedDecodingCheck(
+    `av1:${w}x${h}@${fps}`,
+    video,
+    (info) => Boolean(info.supported && info.smooth && info.powerEfficient),
+  );
 }
 
 export async function supportsEfficientHEVC(hostCodecs, receiverCodecs, display, fps) {

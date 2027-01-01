@@ -392,6 +392,74 @@ export function installPanels({
         modeHost = el('div', null, 'modeHost');
         controlsBox.append(modeHost);
         renderModeControls(hostSnapshot);
+        const activeDisp = getDisplay();
+        if (activeDisp?.isVirtual) {
+          const presetRow = el('div', null, 'field');
+          const presetGroup = el('div', null, 'segmented');
+          presetGroup.setAttribute('role', 'group');
+          presetGroup.setAttribute('aria-label', 'Display presets');
+          const presets = [
+            ['Fold', { width: 1104, height: 960, hiDPI: true }],
+            ['Tablet', { width: 1280, height: 800, hiDPI: true }],
+            ['1080p', { width: 1920, height: 1080, hiDPI: false }],
+            ['1440p', { width: 2560, height: 1440, hiDPI: false }],
+          ];
+          for (const [label, spec] of presets) {
+            const btn = el('button', label);
+            btn.type = 'button';
+            btn.onclick = async () => {
+              btn.disabled = true;
+              try {
+                const updated = await api(
+                  '/api/displays/' + encodeURIComponent(activeDisp.id) + '/mode',
+                  'POST',
+                  { ...spec, sessionID: getCurrent()?.id },
+                );
+                if (updated?.id) {
+                  setDisplay(updated);
+                  refreshBadges();
+                  showToast?.(`Display set to ${label}`, 2200);
+                }
+              } catch (err) {
+                showToast?.(err.message, 4000);
+              } finally {
+                btn.disabled = false;
+              }
+            };
+            presetGroup.append(btn);
+          }
+          presetRow.append(el('span', 'Presets'), presetGroup);
+          controlsBox.append(presetRow);
+
+          if (hostSnapshot.windowPull === true) {
+            const pullRow = el('div', null, 'field');
+            const pullGroup = el('div', null, 'segmented');
+            pullGroup.setAttribute('role', 'group');
+            pullGroup.setAttribute('aria-label', 'Window actions');
+            for (const [label, mode] of [['Pull Active Window', 'active'], ['Return Windows', 'restore']]) {
+              const btn = el('button', label);
+              btn.type = 'button';
+              btn.onclick = async () => {
+                btn.disabled = true;
+                try {
+                  await api(
+                    '/api/displays/' + encodeURIComponent(activeDisp.id) + '/pull-windows',
+                    'POST',
+                    { mode },
+                  );
+                  showToast?.(mode === 'restore' ? 'Returned windows' : 'Moved active window', 2000);
+                } catch (err) {
+                  showToast?.(err.message, 4000);
+                } finally {
+                  btn.disabled = false;
+                }
+              };
+              pullGroup.append(btn);
+            }
+            pullRow.append(el('span', 'Windows'), pullGroup);
+            controlsBox.append(pullRow);
+          }
+        }
       }
     }
     const generation = getSelectionGeneration();
@@ -513,6 +581,14 @@ export function installPanels({
       getCurrent,
       save,
       setDataSaver,
+      onCodecChange: (nextCodec) => {
+        const currentPrefs = getPrefs();
+        if (!currentPrefs || currentPrefs.codec === nextCodec) return;
+        currentPrefs.codec = nextCodec;
+        save();
+        refreshBadges();
+        connect();
+      },
       refreshHud,
       subscribeRtcStats,
       copyQuality,

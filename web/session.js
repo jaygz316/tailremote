@@ -1,4 +1,4 @@
-import { codecName, createHevcFallbackTracker, createJitterBufferController, hasMain10HEVC, shouldPreferHdr, setViewerOffer, sortVideoCodecs, supportsEfficientHEVC } from './codec.js';
+import { codecName, createHevcFallbackTracker, createJitterBufferController, hasMain10HEVC, shouldPreferHdr, setViewerOffer, sortVideoCodecs, supportsEfficientAV1, supportsEfficientHEVC } from './codec.js';
 import { api, getClientId } from './api.js';
 import { resolveOfferMaxSize } from './display-mode.js';
 import { t } from './i18n.js';
@@ -53,6 +53,7 @@ export function initSession({
   let pendingReconnect = false;
   let suppressAutoReconnect = false;
   let startupRecoveryAttempts = 0;
+  let av1AutoFallback = false;
   let hevcAutoFallback = false;
   const hevcTracker = createHevcFallbackTracker();
   let foregroundWatchdog = null;
@@ -87,6 +88,7 @@ export function initSession({
     hevcTracker.reset();
   };
   const resetHevcAutoFallback = () => {
+    av1AutoFallback = false;
     hevcAutoFallback = false;
     hevcTracker.reset();
   };
@@ -408,6 +410,17 @@ export function initSession({
             if (!canRunFirstFrameWatchdog()) return;
             const hostCodecs = Array.isArray(getHost()?.codecs) ? getHost().codecs : [];
             const hostSupportsH264 = hostCodecs.length === 0 || hostCodecs.includes('H264');
+            if (getPrefs()?.codec === 'auto' && !av1AutoFallback && !isStreamReady() &&
+                /av1/i.test(diagAfter?.codec || '') &&
+                (diagAfter?.framesDecoded || 0) === 0 &&
+                (diagAfter?.framesReceived || 0) >= 2 &&
+                (diagAfter?.packetsReceived || 0) >= 15) {
+              av1AutoFallback = true;
+              startupRecoveryAttempts = 0;
+              clearAutoReconnect(false);
+              connect();
+              return;
+            }
             if (hevcTracker.record({
               diagBefore,
               diagAfter,
@@ -578,9 +591,11 @@ export function initSession({
       };
       const requestFps = prefs.fps;
       const offerFps = getOfferFps();
-      let autoHEVC = !preferHdr && effectiveCodec === 'auto' &&
+      let autoAV1 = !preferHdr && effectiveCodec === 'auto' && !av1AutoFallback &&
+        await supportsEfficientAV1(host.codecs, localCodecs, streamGeometry, requestFps);
+      let autoHEVC = !preferHdr && effectiveCodec === 'auto' && !autoAV1 &&
         await supportsEfficientHEVC(host.codecs, localCodecs, streamGeometry, requestFps);
-      const preferred = codecName(preferHdr ? 'H265' : (effectiveCodec === 'auto' ? (autoHEVC ? 'H265' : 'H264') : effectiveCodec));
+      const preferred = codecName(preferHdr ? 'H265' : (effectiveCodec === 'auto' ? (autoAV1 ? 'AV1' : (autoHEVC ? 'H265' : 'H264')) : effectiveCodec));
       if (localCodecs.length && transceiver.setCodecPreferences) {
         transceiver.setCodecPreferences(sortVideoCodecs(localCodecs, preferred, autoHEVC, preferHdr));
       }
@@ -591,7 +606,9 @@ export function initSession({
       session.preferHdr = Boolean(offerMeta.hdr);
       if (preferHdr && !session.preferHdr) {
         main10 = false;
-        autoHEVC = effectiveCodec === 'auto' &&
+        autoAV1 = effectiveCodec === 'auto' && !av1AutoFallback &&
+          await supportsEfficientAV1(host.codecs, localCodecs, streamGeometry, requestFps);
+        autoHEVC = effectiveCodec === 'auto' && !autoAV1 &&
           await supportsEfficientHEVC(host.codecs, localCodecs, streamGeometry, requestFps);
         if (generation !== version) return;
       }
@@ -609,7 +626,8 @@ export function initSession({
       if (offerMeta.hdr && !prefs.dataSaver) {
         request.hdr = true;
         if (prefs.codec === 'auto') request.preferredCodec = 'H265';
-      } else if (autoHEVC) request.preferredCodec = 'H265';
+      } else if (autoAV1) request.preferredCodec = 'AV1';
+      else if (autoHEVC) request.preferredCodec = 'H265';
       else if (hevcAutoFallback && prefs.codec === 'auto') request.preferredCodec = 'H264';
       if (offerMeta?.hevcLevel) request.hevcLevel = offerMeta.hevcLevel;
       if (switchDirection) request.switchDirection = true;

@@ -55,6 +55,7 @@ export function renderStreamPanel({
   getCurrent,
   save,
   setDataSaver,
+  onCodecChange,
   refreshHud,
   subscribeRtcStats,
   copyQuality,
@@ -78,6 +79,16 @@ export function renderStreamPanel({
     if (modeButtons[1]) modeButtons[1].setAttribute('aria-pressed', String(Boolean(isSaver)));
   };
   content.append(el('p', t('panel.streamModeDesc'), 'sub'));
+  const hostCodecs = Array.isArray(getHost()?.codecs) ? getHost().codecs : [];
+  if (hostCodecs.length > 1 && onCodecChange) {
+    segmentedField(
+      content,
+      'Codec',
+      [['auto', 'Auto'], ...hostCodecs.map((c) => [c, c === 'H265' ? 'H.265' : c === 'H264' ? 'H.264' : c])],
+      prefs.codec || 'auto',
+      (value) => onCodecChange(value),
+    );
+  }
   segmentedField(
     content,
     t('panel.statsHud'),

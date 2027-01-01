@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { hasMain10HEVC, probeHEVCLevel, setAudioOffer, setViewerOffer } from '../web/codec.js';
+import { hasMain10HEVC, probeHEVCLevel, setAudioOffer, setViewerOffer, sortVideoCodecs, supportsEfficientAV1 } from '../web/codec.js';
 
 function makePc(offerSdp, failPredicate = null) {
   const calls = [];
@@ -364,5 +364,33 @@ test('setViewerOffer upgrades H264/HEVC for Maxxing fps and preserves higher fal
     const meta = await setViewerOffer(pcHevc, { pixelWidth: 1920, pixelHeight: 1080 }, 60, 'auto', false, 30);
     assert.equal(meta.hevcLevel, 120);
     assert.match(pcHevc.calls.at(-1), /a=fmtp:35 level-id=120;tx-mode=SRST\r\n/);
+  });
+});
+
+test('sortVideoCodecs prefers AV1 profile=0 and keeps H264 fallback ahead of H265 when autoHEVC is false', () => {
+  const codecs = [
+    { mimeType: 'video/H265', sdpFmtpLine: 'profile-id=1' },
+    { mimeType: 'video/AV1', sdpFmtpLine: 'profile=1' },
+    { mimeType: 'video/H264', sdpFmtpLine: 'packetization-mode=1;profile-level-id=640032' },
+    { mimeType: 'video/AV1', sdpFmtpLine: 'profile=0;level-idx=5' },
+  ];
+  const sorted = sortVideoCodecs(codecs, 'AV1', false, false);
+  assert.equal(sorted[0].mimeType, 'video/AV1');
+  assert.equal(sorted[0].sdpFmtpLine, 'profile=0;level-idx=5');
+  assert.equal(sorted[1].mimeType, 'video/AV1');
+  assert.equal(sorted[1].sdpFmtpLine, 'profile=1');
+  assert.equal(sorted[2].mimeType, 'video/H264');
+  assert.equal(sorted[3].mimeType, 'video/H265');
+});
+
+test('supportsEfficientAV1 checks host advertisement, receiver support, and power-efficient decoding', async () => {
+  const receivers = [{ mimeType: 'video/AV1', clockRate: 90000 }];
+  await withMockMediaCapabilities(async (cfg) => {
+    assert.equal(cfg.video.contentType, 'video/AV1');
+    return { supported: true, smooth: true, powerEfficient: true };
+  }, async () => {
+    assert.equal(await supportsEfficientAV1(['H265', 'H264'], receivers, { pixelWidth: 1920, pixelHeight: 1080 }, 60), false);
+    assert.equal(await supportsEfficientAV1(['AV1', 'H264'], [{ mimeType: 'video/H264' }], { pixelWidth: 1920, pixelHeight: 1080 }, 60), false);
+    assert.equal(await supportsEfficientAV1(['AV1', 'H264'], receivers, { pixelWidth: 1920, pixelHeight: 1080 }, 60), true);
   });
 });

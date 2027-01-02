@@ -175,6 +175,10 @@ export function renderStreamPanel({
       refreshHud();
     },
   );
+  if (canSwapCtrlCmd(host?.platform, touchViewer)) {
+    segmentedField(content, t('panel.swapCtrlCmd'), [['off', t('panel.off')], ['on', t('panel.on')]],
+      getSwapCtrlCmd?.() ? 'on' : 'off', (v) => setSwapCtrlCmd?.(v === 'on'));
+  }
   if (host?.platform === 'windows') {
     const cadBtn = el('button', t('panel.sendCad'), 'panelActionBtn');
     cadBtn.type = 'button';
@@ -290,11 +294,6 @@ export function renderStreamPanel({
       );
       advSyncFns.push((p) => hdrCtrl.sync(p.hdrMode || 'auto'));
     }
-  }
-
-  if (canSwapCtrlCmd(host?.platform, touchViewer)) {
-    segmentedField(advSection, t('panel.swapCtrlCmd'), [['off', t('panel.off')], ['on', t('panel.on')]],
-      getSwapCtrlCmd?.() ? 'on' : 'off', (v) => setSwapCtrlCmd?.(v === 'on'));
   }
 
   const actionsRow = el('div', null, 'advancedActions');
